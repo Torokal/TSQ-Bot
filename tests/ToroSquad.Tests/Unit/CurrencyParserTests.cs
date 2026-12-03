@@ -190,6 +190,53 @@ public sealed class CurrencyParserTests
             parsed.Failure.Should().Be(ProviderFailure.SchemaChanged, "GA meaning something else is never used silently");
     }
 
+    [Theory]
+    [InlineData("6.082", "6082")]
+    [InlineData("3.034.462", "3034462")]
+    [InlineData("6.068.924", "6068924")]
+    [InlineData("6.439,47", "6439.47")] // the earlier shape still works
+    [InlineData(" 6.181 ", "6181")]
+    public void Gold_prices_may_be_whole_lira_with_thousands_dots(string text, string expected)
+    {
+        ProviderFormats.TryParseTurkishGoldPrice(text, out var value).Should().BeTrue();
+        value.Should().Be(decimal.Parse(expected, System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [Theory]
+    [InlineData("6.08")]
+    [InlineData("60.82")]
+    [InlineData("6.0820")]
+    [InlineData("6082")] // no grouping at all: not a shape Altınkaynak sends
+    [InlineData(".082")]
+    [InlineData("6..082")]
+    [InlineData("-6.082")]
+    [InlineData("abc")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void Other_gold_shapes_are_still_refused(string? text)
+    {
+        ProviderFormats.TryParseTurkishGoldPrice(text, out var value).Should().BeFalse();
+        value.Should().Be(0m);
+    }
+
+    [Fact]
+    public void The_whole_lira_gold_list_gives_ga_and_never_pga()
+    {
+        var gold = AltinkaynakParser.ParseGold(Bytes(AltinkaynakGoldWholeLira), Turkey)[MarketInstrument.GramGold].Price!;
+        gold.Buy.Should().Be(6082m, "\"6.082\" is 6082 lira, not 6.082");
+        gold.Sell.Should().Be(6181m, "GA's sell — PGA sells at 6235");
+        gold.SourceTimestamp.Should().Be(TurkeyTime(2026, 12, 3, 9, 39, 25));
+    }
+
+    [Fact]
+    public void Currency_prices_still_need_a_decimal_comma()
+    {
+        // The whole-lira shape is accepted for gold only: for USD "50.880" stays ambiguous and is refused.
+        var body = AltinkaynakCurrency.Replace("\"Alis\":\"48,820\",\"Satis\":\"49,030\"", "\"Alis\":\"50.880\",\"Satis\":\"51.040\"", StringComparison.Ordinal);
+        AltinkaynakParser.ParseCurrency(Bytes(body), Turkey)[MarketInstrument.Usd].Failure.Should().Be(ProviderFailure.InvalidPrice);
+        ProviderFormats.TryParseTurkishDecimal("6.082", out _).Should().BeFalse();
+    }
+
     [Fact]
     public void Malformed_gold_json_fails()
     {

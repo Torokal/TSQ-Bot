@@ -41,6 +41,23 @@ public static partial class ProviderFormats
                decimal.TryParse(trimmed, NumberStyles.AllowDecimalPoint | NumberStyles.AllowThousands, Turkish, out value);
     }
 
+    /// <summary>
+    /// Altınkaynak gold prices. Since late November 2026 the Gold list sends gold items as whole lira with tr-TR thousands
+    /// dots and no decimal part ("6.082" = 6082, "3.034.462"), while silver and the Currency list keep "6.439,47" / "48,820"
+    /// (checked live 2026-12-03). Accepts both shapes. A dot-grouped whole number is unambiguous for gold: it always has a
+    /// thousands group (≥ 1000), and a gram of gold is never worth a few lira. Use only for the Gold list — the Currency list
+    /// still refuses "48.820".
+    /// </summary>
+    public static bool TryParseTurkishGoldPrice(string? text, out decimal value)
+    {
+        if (TryParseTurkishDecimal(text, out value))
+            return true;
+        value = 0;
+        var trimmed = text?.Trim();
+        return trimmed is not null && TurkishWholeNumber().IsMatch(trimmed) &&
+               decimal.TryParse(trimmed, NumberStyles.AllowThousands, Turkish, out value);
+    }
+
     /// <summary>TCMB prices: invariant digits with a dot decimal separator ("48.7901"), no grouping.</summary>
     public static bool TryParseInvariantDecimal(string? text, out decimal value)
     {
@@ -69,6 +86,9 @@ public static partial class ProviderFormats
 
     [GeneratedRegex(@"^(?:[0-9]{1,3}(?:\.[0-9]{3})+|[0-9]+),[0-9]{1,6}$", RegexOptions.CultureInvariant)]
     private static partial Regex TurkishNumber();
+
+    [GeneratedRegex(@"^[0-9]{1,3}(?:\.[0-9]{3})+$", RegexOptions.CultureInvariant)]
+    private static partial Regex TurkishWholeNumber();
 
     [GeneratedRegex(@"^[0-9]+(?:\.[0-9]{1,8})?$", RegexOptions.CultureInvariant)]
     private static partial Regex InvariantNumber();

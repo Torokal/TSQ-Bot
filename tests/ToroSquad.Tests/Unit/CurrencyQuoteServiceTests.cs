@@ -72,6 +72,21 @@ public sealed class CurrencyQuoteServiceTests
     }
 
     [Fact]
+    public async Task The_whole_lira_gold_list_is_served_from_altinkaynak_without_a_fallback()
+    {
+        var http = Healthy();
+        http.Ok(AltinkaynakGoldPath, CurrencyPayloads.AltinkaynakGoldWholeLira);
+        var (service, _, _) = CurrencyTestKit.OverHttp(http);
+
+        var gold = await QuoteAsync(service, MarketInstrument.GramGold);
+        gold.Source.Should().Be(MarketSource.Altinkaynak);
+        gold.IsFallback.Should().BeFalse();
+        (gold.Buy, gold.Sell).Should().Be((6082m, 6181m));
+        http.Calls(TruncgilPath).Should().Be(0);
+        Cards.Render("tr", MarketQuoteResult.Ok(gold)).Embed!.Fields.Take(2).Select(f => f.Value).Should().Equal("6.082,00 ₺", "6.181,00 ₺");
+    }
+
+    [Fact]
     public async Task Gold_primary_failure_falls_back_to_truncgil_gra()
     {
         var http = Healthy();
