@@ -9,7 +9,8 @@ namespace ToroSquad.Modules.Currency.Providers;
 /// {"Alis","Satis","Kod","Aciklama","GuncellenmeZamani","IsMobile"} with tr-TR number strings and Türkiye local times
 /// (contract checked 2026-09-28). Selection is by code only, and the code must be unique: USD, EUR, and for gram gold
 /// explicitly "GA" whose description is "Gram Altın" — the Gold list also has "PGA" with the same description and a
-/// different price, which is never taken.
+/// different price, which is never taken. Gold prices may be whole lira ("6.082", since late November 2026) or carry
+/// decimals ("6.439,47"); currency prices must carry decimals ("48,820" — "48.820" stays a provider failure).
 /// </summary>
 public static class AltinkaynakParser
 {
@@ -23,8 +24,8 @@ public static class AltinkaynakParser
             return All(MarketDataset.AltinkaynakCurrency, ProviderFailure.MalformedPayload);
         return new Dictionary<MarketInstrument, ParsedPrice>
         {
-            [MarketInstrument.Usd] = Select(items, "USD", null, turkey),
-            [MarketInstrument.Eur] = Select(items, "EUR", null, turkey),
+            [MarketInstrument.Usd] = Select(items, "USD", null, turkey, ProviderFormats.TryParseTurkishDecimal),
+            [MarketInstrument.Eur] = Select(items, "EUR", null, turkey, ProviderFormats.TryParseTurkishDecimal),
         };
     }
 
@@ -34,11 +35,13 @@ public static class AltinkaynakParser
             return All(MarketDataset.AltinkaynakGold, ProviderFailure.MalformedPayload);
         return new Dictionary<MarketInstrument, ParsedPrice>
         {
-            [MarketInstrument.GramGold] = Select(items, GramGoldCode, GramGoldDescription, turkey),
+            [MarketInstrument.GramGold] = Select(items, GramGoldCode, GramGoldDescription, turkey, ProviderFormats.TryParseTurkishGoldPrice),
         };
     }
 
-    private static ParsedPrice Select(IReadOnlyList<Item?> items, string code, string? expectedDescription, TimeZoneInfo turkey)
+    private delegate bool PriceParser(string? text, out decimal value);
+
+    private static ParsedPrice Select(IReadOnlyList<Item?> items, string code, string? expectedDescription, TimeZoneInfo turkey, PriceParser parse)
     {
         var matches = items.Where(i => i is not null && string.Equals(i.Kod?.Trim(), code, StringComparison.Ordinal)).ToList();
         if (matches.Count == 0)
@@ -49,7 +52,7 @@ public static class AltinkaynakParser
         var item = matches[0]!;
         if (expectedDescription is not null && ProviderFormats.NormalizeSpaces(item.Aciklama) != expectedDescription)
             return ParsedPrice.Fail(ProviderFailure.SchemaChanged); // the code now means something else: never guessed
-        if (!ProviderFormats.TryParseTurkishDecimal(item.Alis, out var buy) || !ProviderFormats.TryParseTurkishDecimal(item.Satis, out var sell))
+        if (!parse(item.Alis, out var buy) || !parse(item.Satis, out var sell))
             return ParsedPrice.Fail(ProviderFailure.InvalidPrice);
         if (!ProviderFormats.TryParseTurkeyLocal(item.GuncellenmeZamani, TimestampFormat, turkey, out var updated))
             return ParsedPrice.Fail(ProviderFailure.SchemaChanged);

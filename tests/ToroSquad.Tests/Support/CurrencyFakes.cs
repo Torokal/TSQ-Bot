@@ -36,6 +36,16 @@ public static class CurrencyPayloads
          {"Alis":"87,22","Satis":"97,26","Kod":"AG_T","Aciklama":"Gümüş","GuncellenmeZamani":"28.09.2026 11:51:42","IsMobile":true}]
         """;
 
+    /// <summary>The Gold list as served since late November 2026 (live 2026-12-03): gold items in whole lira, silver with decimals.</summary>
+    public const string AltinkaynakGoldWholeLira = """
+        [{"Alis":"6.099","Satis":"6.147","Kod":"HH_T","Aciklama":"Has","GuncellenmeZamani":"03.12.2026 09:39:25","IsMobile":true},
+         {"Alis":"3.034.462","Satis":"3.111.233","Kod":"GA500","Aciklama":"500 Gram Altın","GuncellenmeZamani":"03.12.2026 09:39:25","IsMobile":true},
+         {"Alis":"6.082","Satis":"6.181","Kod":"GA","Aciklama":"Gram Altın ","GuncellenmeZamani":"03.12.2026 09:39:25","IsMobile":true},
+         {"Alis":"6.082","Satis":"6.235","Kod":"PGA","Aciklama":"Gram Altın","GuncellenmeZamani":"03.12.2026 09:39:25","IsMobile":true},
+         {"Alis":"73,69","Satis":"85,72","Kod":"AG_T","Aciklama":"Gümüş","GuncellenmeZamani":"03.12.2026 09:39:25","IsMobile":true},
+         {"Alis":"6.060,00","Satis":"6.060,00","Kod":"IAB_KAPANIS","Aciklama":"İAB Kapanış","GuncellenmeZamani":"02.12.2026 00:00:00","IsMobile":true}]
+        """;
+
     public const string Tcmb = """
         <?xml version="1.0" encoding="UTF-8"?>
         <?xml-stylesheet type="text/xsl" href="isokur.xsl"?>

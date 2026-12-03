@@ -104,8 +104,14 @@ koduyla loglanır.
 
 - Tutarlar her yerde `decimal`'dır (float/double yok).
 - Altınkaynak `tr-TR` sayı metni gönderir: `"48,820"` = 48,820 (48 bin değil), `"6.439,47"` = 6439,47. Ayırıcılar kodda
-  sabittir (sunucunun yerel ayarına/ICU verisine bağlı değil). Ondalık virgülü olmayan değer (`"48.820"`) belirsiz olduğu için
-  reddedilir; bozuk değer asla `0` olmaz.
+  sabittir (sunucunun yerel ayarına/ICU verisine bağlı değil). Döviz listesinde ondalık virgülü olmayan değer (`"48.820"`)
+  belirsiz olduğu için reddedilir; bozuk değer asla `0` olmaz.
+- **Altın listesi biçim değişikliği (Kasım 2026 sonu, 2026-12-03 canlı doğrulandı):** Gold listesi altın kayıtlarını artık
+  ondalıksız tam TL olarak gönderiyor (`GA` `"6.082"` = 6082 ₺, `GA500` `"3.034.462"`); gümüş, XAUUSD ve döviz listesi
+  virgüllü ondalık biçimde kaldı. Altın fiyatı için iki biçim de kabul edilir: binlik noktalı tam sayı her zaman ≥ 1000'dir ve
+  gram altın için başka bir anlamı olamaz. Bu kabul yalnızca Gold listesine özeldir; döviz listesi `"48.820"`'yi reddetmeye
+  devam eder. Değişiklikten düzeltmeye kadar `/altın` Trunçgil yedeğinden geliyordu, iki kaynak birden kapalıyken ise veri
+  yok mesajı veriyordu.
 - TCMB XML'i invariant noktalı ondalık okunur; DTD ve dış varlık çözümü kapalıdır.
 - Trunçgil JSON sayıları doğrudan `decimal`'a okunur.
 - Zamanlar (Altınkaynak `GuncellenmeZamani` `dd.MM.yyyy HH:mm:ss`, Trunçgil `Update_Date` `yyyy-MM-dd HH:mm:ss`, TCMB
