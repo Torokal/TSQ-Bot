@@ -514,10 +514,13 @@ public sealed class UpdatesBlizzardForumProviderTests
         forum.Threads.Add(OpenThread(700, 1, 30, 60, 90, 120));
         var result = await provider.FetchAsync(Game with { WatchedThreadIds = [] }, new UpdateFetchContext(["700"]), CancellationToken.None);
 
-        forum.RequestPaths.Where(p => p.Contains("/t/")).Should().Equal(["/en/wow/t/700.json", "/en/wow/t/700/120.json", "/en/wow/t/700/90.json"], "the newest posts first, within the bound");
-        result.Items.Select(i => i.ExternalId).Should().Equal("700:1", "700:90", "700:120");
-        result.SkippedItems.Should().Be(2);
-        result.Detail.Should().StartWith("partial: 2 Blizzard posts not read; ");
+        // The forum names Blizzard posts only around an answer (the first, those it carries, the next one): the first answer
+        // names #30, the thread's end brings #120, the request for #30 names #60 — and the bound is reached.
+        forum.RequestPaths.Where(p => p.Contains("/t/")).Should().Equal(["/en/wow/t/700.json", "/en/wow/t/700/120.json", "/en/wow/t/700/30.json"],
+            "the thread's end first (the newest posts are there), then what the markers name, within the bound");
+        result.Items.Select(i => i.ExternalId).Should().Equal("700:1", "700:30", "700:120");
+        result.SkippedItems.Should().Be(1, "#60 was named and not read; #90 was never named by any answer");
+        result.Detail.Should().StartWith("partial: 1 Blizzard post not read; ");
         result.Outcome.Should().Be(UpdateFetchOutcome.Ok);
     }
 

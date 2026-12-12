@@ -230,8 +230,9 @@ public sealed class WowForum : HttpMessageHandler
     public static string ThreadJson(ForumThreadSpec thread, int near = 1)
     {
         var all = thread.AllPosts.OrderBy(p => p.Number).ToList();
-        // Like the forum: the first chunk, or the chunk around the requested post number.
-        var start = near <= 1 ? 0 : Math.Max(0, all.FindIndex(p => p.Number >= near) - 5);
+        // Like the forum: the first chunk, or the chunk around the requested post number — near the end, the last chunk.
+        var at = all.FindIndex(p => p.Number >= near);
+        var start = near <= 1 ? 0 : Math.Max(0, Math.Min((at < 0 ? all.Count : at) - 5, all.Count - ChunkSize));
         var posts = new JsonArray();
         foreach (var p in all.Skip(start).Take(ChunkSize))
         {
@@ -264,13 +265,27 @@ public sealed class WowForum : HttpMessageHandler
             ["archetype"] = "regular",
             ["closed"] = true,
             ["tags"] = new JsonArray(),
-            ["tracked_posts"] = new JsonArray(all.Where(p => p.Tracked).Select(p => (JsonNode)new JsonObject { ["group"] = "community-manager", ["post_number"] = p.Number }).ToArray()),
+            ["tracked_posts"] = new JsonArray(Marked(all, all.Skip(start).Take(ChunkSize).Select(p => p.Number).ToList())
+                .Select(n => (JsonNode)new JsonObject { ["group"] = "community-manager", ["post_number"] = n }).ToArray()),
             ["post_stream"] = new JsonObject
             {
                 ["posts"] = posts,
                 ["stream"] = new JsonArray(all.Select(p => (JsonNode)(thread.Id * 100 + p.Number)).ToArray()),
             },
         }.ToJsonString();
+    }
+
+    /// <summary>
+    /// The Blizzard markers of one answer as the forum gives them (observed 2026-12-12): the thread's first Blizzard post,
+    /// the Blizzard posts among the posts the answer carries, and the next Blizzard post after them — never all of them.
+    /// </summary>
+    private static IEnumerable<int> Marked(IReadOnlyList<ForumPostSpec> all, IReadOnlyList<int> carried)
+    {
+        var tracked = all.Where(p => p.Tracked).Select(p => p.Number).Order().ToList();
+        if (tracked.Count == 0)
+            return [];
+        var last = carried.Count == 0 ? 0 : carried.Max();
+        return tracked.Where(n => n == tracked[0] || carried.Contains(n)).Concat(tracked.Where(n => n > last).Take(1)).Distinct().Order();
     }
 
     private static string Iso(DateTimeOffset time) => time.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture);

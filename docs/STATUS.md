@@ -739,7 +739,19 @@ invite link and no global command registration. The source code is public under 
   Additive migration `UpdatesGameChannel` (three nullable columns on `updates_subscription`). The slash command
   manifest is unchanged (operations are suggested, not registered).
 
-## TSQ Bot Updates — World of Warcraft: Forever after release (2026-11-10, local branch)
+## TSQ Bot Updates — WoW Forever: newest hotfix replies of a long thread (2026-12-12)
+
+- **Root cause (proven against the forum):** no WoW card after 2026-12-09 01:21Z (2403040:21). Blizzard posted December 9,
+  10 and 11 as #22–#24, but the forum's `tracked_posts` in a thread answer is not the full list — only the first Blizzard
+  post, those among the posts the answer carries and the next one after them; the first answer of the 24-post thread named
+  Blizzard posts only up to #21, so the newest replies were never requested.
+- **Fix:** a thread longer than its first answer is also read at its end (skipped when the request for the newest named
+  Blizzard post already reaches the end), and the markers of every answer are combined; still at most 3 requests per
+  thread. Read-only check against the real forum finds 2403040:22/23/24 as hotfix updates. CS2 and Deadlock were checked
+  too: their Steam feeds have no update after 2026-12-09 (CS2 last 11-23, Deadlock last 11-30; the 12-08 and 12-10 posts
+  are a Major announcement and holiday greetings).
+
+## TSQ Bot Updates — World of Warcraft: Forever after release (2026-11-10)
 
 - **Root cause (proven from logs and the forum):** after WoW: Forever left beta the bot still read the beta category 349 and
   the beta Development Notes thread 2360696 (shipped `appsettings.json`; no Railway override). Blizzard now posts its
