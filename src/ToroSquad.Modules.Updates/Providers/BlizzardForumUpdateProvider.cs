@@ -134,6 +134,9 @@ public sealed partial class BlizzardForumUpdateProvider(ProviderHttp http, IOpti
     /// </summary>
     public const int ChunkReach = 10;
 
+    /// <summary>An answer for the posts around post N carries N and at least this many posts after it (15 from N onward, observed).</summary>
+    public const int ChunkForward = 14;
+
     private static readonly string[] UpdatedSuffixes = [" – Updated", " — Updated", " - Updated"];
 
     public string Provider => ProviderId;
@@ -407,10 +410,14 @@ public sealed partial class BlizzardForumUpdateProvider(ProviderHttp http, IOpti
     /// The visible Blizzard posts of a thread that is read post by post, oldest first — or no thread when nothing of it may
     /// be used: gone, private, moved out of the game's categories, or without a single Blizzard marker (the caller counts
     /// the skip, so it shows up in status instead of passing silently). A failure is the caller's to judge.
-    /// <para>A long thread only answers with its first posts. The forum's own markers say which Blizzard posts are still
-    /// missing, so exactly those are asked for — the newest first, each request aimed to bring as many of them as one
+    /// <para>A long thread only answers with its first posts, and the forum's Blizzard markers of an answer only reach the
+    /// posts it carries and the next Blizzard post after them (observed 2026-12-12: the first answer of a 24-post hotfix
+    /// thread named its Blizzard posts up to #21, not #22–#24). So a thread longer than its first answer is also read at its
+    /// end — where a running thread's newest posts are — and the markers of every answer are put together. Then the
+    /// Blizzard posts still missing are asked for — the newest first, each request aimed to bring as many of them as one
     /// answer can, never the same place twice — in at most <see cref="BlizzardForumOptions.MaxRequestsPerThread"/>
-    /// requests for the whole thread. Nothing is searched for by guessing; what is still missing after that is counted.</para>
+    /// requests for the whole thread. Nothing is searched for by guessing; what is known to be missing after that is
+    /// counted.</para>
     /// </summary>
     private async Task<ThreadRead> TrackedPostsAsync(long topicId, IReadOnlyList<int> categories, RequestBudget budget, CancellationToken cancellationToken)
     {
@@ -423,14 +430,33 @@ public sealed partial class BlizzardForumUpdateProvider(ProviderHttp http, IOpti
         var loaded = new Dictionary<int, ForumPost>();
         foreach (var post in thread.Posts)
             loaded.TryAdd(post.Number, post);
-        var gone = new HashSet<int>(); // asked for by its own number and not in the answer: removed, nothing left to read
-        for (var request = 1; request < BlizzardForumOptions.MaxRequestsPerThread; request++)
+        var marked = new HashSet<int>(thread.TrackedPosts);
+        var request = 1;
+        // The thread goes on past its first answer: its end is read too (the markers above stop shortly after that answer) —
+        // unless the request for the newest Blizzard post already named reaches the end anyway.
+        var named = marked.Where(number => !loaded.ContainsKey(number)).ToList();
+        if (thread.HighestPostNumber is { } highest && (loaded.Count == 0 || highest > loaded.Keys.Max()) && !budget.Exhausted &&
+            (named.Count == 0 || Near(named) + ChunkForward < highest))
         {
-            var missing = thread.TrackedPosts.Where(number => !loaded.ContainsKey(number) && !gone.Contains(number)).ToList();
+            request++;
+            var (tail, tailFailure) = await ThreadAsync(BlizzardForumUrl.Thread(topicId, highest), budget, cancellationToken);
+            if (tailFailure is not null)
+                return new ThreadRead(null, [], 0, tailFailure);
+            if (tail is not null && tail.Id == topicId)
+            {
+                foreach (var post in tail.Posts)
+                    loaded.TryAdd(post.Number, post);
+                marked.UnionWith(tail.TrackedPosts);
+            }
+        }
+
+        var gone = new HashSet<int>(); // asked for by its own number and not in the answer: removed, nothing left to read
+        for (; request < BlizzardForumOptions.MaxRequestsPerThread; request++)
+        {
+            var missing = marked.Where(number => !loaded.ContainsKey(number) && !gone.Contains(number)).ToList();
             if (missing.Count == 0)
                 break;
-            var newest = missing.Max();
-            var near = missing.Where(number => number >= newest - ChunkReach).Min();
+            var near = Near(missing);
             if (budget.Exhausted)
                 break;
             var (chunk, chunkFailure) = await ThreadAsync(BlizzardForumUrl.Thread(topicId, near), budget, cancellationToken);
@@ -440,18 +466,26 @@ public sealed partial class BlizzardForumUpdateProvider(ProviderHttp http, IOpti
             {
                 foreach (var post in chunk.Posts)
                     loaded.TryAdd(post.Number, post);
+                marked.UnionWith(chunk.TrackedPosts);
             }
 
             if (!loaded.ContainsKey(near))
                 gone.Add(near);
         }
 
-        var tracked = thread.TrackedPosts.Order()
+        var tracked = marked.Order()
             .Select(number => loaded.GetValueOrDefault(number))
             .Where(post => post is { Visible: true, Cooked.Length: > 0 })
             .Select(post => post!)
             .ToList();
-        return new ThreadRead(thread, tracked, thread.TrackedPosts.Count(number => !loaded.ContainsKey(number) && !gone.Contains(number)), null);
+        return new ThreadRead(thread, tracked, marked.Count(number => !loaded.ContainsKey(number) && !gone.Contains(number)), null);
+    }
+
+    /// <summary>The post to ask the forum's answer around: the lowest missing one within reach of the newest missing one.</summary>
+    private static int Near(IReadOnlyList<int> missing)
+    {
+        var newest = missing.Max();
+        return missing.Where(number => number >= newest - ChunkReach).Min();
     }
 
     /// <summary>

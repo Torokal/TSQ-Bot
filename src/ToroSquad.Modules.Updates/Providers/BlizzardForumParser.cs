@@ -57,8 +57,12 @@ public sealed record ForumThreadList(IReadOnlyList<ForumThreadRef> Threads, int 
 /// <param name="Visible">A regular, visible post (not a moderator action note, not hidden, not deleted).</param>
 public sealed record ForumPost(int Number, string Cooked, DateTimeOffset? CreatedAt, bool Visible);
 
-/// <param name="TrackedPosts">Post numbers the forum itself marks as Blizzard posts.</param>
-public sealed record ForumThread(long Id, string Title, int CategoryId, IReadOnlySet<int> TrackedPosts, IReadOnlyList<ForumPost> Posts);
+/// <param name="TrackedPosts">
+/// Post numbers the forum itself marks as Blizzard posts — not all of them in a long thread: the forum names the first one,
+/// those among the posts the answer carries, and the next one after them (observed 2026-12-12).
+/// </param>
+/// <param name="HighestPostNumber">The thread's last post number (<c>highest_post_number</c>), when the answer gives it.</param>
+public sealed record ForumThread(long Id, string Title, int CategoryId, IReadOnlySet<int> TrackedPosts, IReadOnlyList<ForumPost> Posts, int? HighestPostNumber = null);
 
 /// <summary>A parsed answer, or why it is not one (<see cref="UpdateFetchOutcome.Malformed"/> / <see cref="UpdateFetchOutcome.UnexpectedSchema"/>).</summary>
 public sealed record ForumParse<T>(UpdateFetchOutcome Outcome, T? Value, string? Detail)
@@ -70,7 +74,7 @@ public sealed record ForumParse<T>(UpdateFetchOutcome Outcome, T? Value, string?
 /// <summary>
 /// Reads the two forum answers the provider uses, as observed on 2026-10-05: the category list
 /// (<c>topic_list.topics[]</c>: <c>id, title, category_id, created_at, first_tracked_post{post_number}, excerpt, archetype,
-/// visible, pinned, pinned_globally</c>) and a thread (<c>id, title, category_id, tracked_posts[]{post_number}, post_stream.posts[]</c>:
+/// visible, pinned, pinned_globally</c>) and a thread (<c>id, title, category_id, highest_post_number, tracked_posts[]{post_number}, post_stream.posts[]</c>:
 /// <c>post_number, cooked, created_at, post_type, hidden, deleted_at</c>). Unknown fields are ignored; a missing optional
 /// field has a safe meaning (no Blizzard marker, no excerpt); an entry without its required fields is skipped and counted;
 /// an answer without the expected frame is refused as a whole.
@@ -124,7 +128,8 @@ public static class BlizzardForumParser
                 read.Add(parsed);
         }
 
-        return new ForumParse<ForumThread>(UpdateFetchOutcome.Ok, new ForumThread(id, title, (int)Math.Clamp(category, int.MinValue, int.MaxValue), tracked, read), null);
+        int? highest = Number(root, "highest_post_number") is > 0 and <= int.MaxValue and var last ? (int)last : null;
+        return new ForumParse<ForumThread>(UpdateFetchOutcome.Ok, new ForumThread(id, title, (int)Math.Clamp(category, int.MinValue, int.MaxValue), tracked, read, highest), null);
     });
 
     private static ForumThreadRef? Thread(JsonElement topic)

@@ -240,6 +240,33 @@ public sealed class UpdatesWowForeverLiveSourceTests
     }
 
     [Fact]
+    public async Task The_newest_days_of_a_hotfix_thread_longer_than_one_answer_are_found()
+    {
+        // 2026-12-12: the thread had 24 posts and the forum's first answer named its Blizzard posts only up to #21, so the
+        // days posted as #22, #23 and #24 (December 9, 10, 11) were never asked for.
+        var (provider, forum) = Create();
+        var replies = Enumerable.Range(4, 21).Select(n => new ForumPostSpec(n,
+            ForumHtmlSamples.HotfixDay(new DateOnly(2026, 11, 2).AddDays(n).ToString("MMMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture), ("Classes", ["A fix.", "Another fix."])),
+            OpenedAt.AddDays(n - 3)));
+        forum.Threads.Add(new ForumThreadSpec(WowForum.HotfixThread, "WoW: Forever Hotfixes - December 11, 2026", OpenedAt, ByBlizzard: true, Category: WowForum.BugReport, Posts:
+        [
+            new ForumPostSpec(1, ForumHtmlSamples.HotfixOpening(Nov5), OpenedAt),
+            new ForumPostSpec(2, "", OpenedAt, Tracked: false, PostType: 3),
+            new ForumPostSpec(3, "", OpenedAt, Tracked: false, PostType: 3),
+            .. replies,
+        ]));
+        var first = WowForum.ThreadJson(forum.Thread(WowForum.HotfixThread));
+        first.Should().Contain("\"post_number\":21}").And.NotContain("\"post_number\":22}", "the first answer names Blizzard posts only up to #21, like the forum");
+
+        var result = await provider.FetchAsync(Live, CancellationToken.None);
+
+        result.Items.Select(i => i.ExternalId).Should().Contain(["2403040:22", "2403040:23", "2403040:24"]);
+        result.Items.Single(i => i.ExternalId == "2403040:24").Title.Should().Be("WoW: Forever Hotfixes – November 26, 2026");
+        forum.ThreadRequests(WowForum.HotfixThread).Should().Be(2, "the first answer and one answer that reaches the thread's end");
+        result.Detail.Should().NotStartWith("partial:");
+    }
+
+    [Fact]
     public async Task A_day_only_the_opening_post_has_is_named_in_the_detail_and_not_posted()
     {
         var (provider, forum) = Create();
