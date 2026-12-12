@@ -347,12 +347,17 @@ yetişme noktasını ilerletmez; nokta veritabanındadır, restart'ta korunur.
 
 ### Uzun konularda Blizzard gönderileri
 
-Bir konu ilk isteğe yalnızca ilk ~20 gönderisiyle cevap verir. Hangi Blizzard gönderilerinin eksik olduğunu forumun kendi
-`tracked_posts` işaretleri söyler; tam olarak onlar istenir — en yenisi önce, bir cevap birden fazlasını getirebilecek
-şekilde hedeflenerek, aynı yer iki kez sorulmadan — konu başına **en çok 3 istekle** (konu + 2). Tahminle sayfa
-taranmaz. Bu sınırdan sonra hâlâ okunmamış işaretli gönderi kalırsa sayılır ve ayrıntıya yazılır
-(`partial: 2 Blizzard posts not read`). Gözlem (2026-10-05): N numaralı gönderinin çevresi istenince forum N'den önceki 5
-ve N'den itibaren 15 gönderiyi veriyor.
+Bir konu ilk isteğe yalnızca ilk ~20 gönderisiyle cevap verir. Forumun `tracked_posts` işaretleri de **tam liste
+değildir**: bir cevap yalnızca konunun ilk Blizzard gönderisini, cevabın taşıdığı gönderiler arasındaki Blizzard
+gönderilerini ve onlardan sonraki ilk Blizzard gönderisini adlandırır (gözlem 2026-12-12: 24 gönderili hotfix konusunun
+ilk cevabı Blizzard gönderilerini #21'e kadar adlandırdı; #22–#24 yoktu — 9 Aralık'tan itibaren günlük kartların
+gelmemesinin nedeni buydu). Bu yüzden konu ilk cevabın ötesine uzanıyorsa ayrıca **sonundan** okunur (yeni yanıtlar
+oradadır) — en yeni adlandırılmış Blizzard gönderisi için yapılacak istek sona zaten ulaşıyorsa bu ayrı istek atlanır — ve
+her cevabın işaretleri birleştirilir. Kalan eksikler en yenisi önce, bir cevap birden fazlasını getirebilecek şekilde
+hedeflenerek, aynı yer iki kez sorulmadan istenir; konu başına **en çok 3 istek** (konu + 2). Tahminle sayfa taranmaz.
+Adlandırılmış ama okunamamış gönderi sayılır ve ayrıntıya yazılır (`partial: 1 Blizzard post not read`); hiçbir cevabın
+adlandırmadığı, konunun ortasında kalan bir Blizzard yanıtı görülmeyebilir. Gözlem (2026-10-05): N numaralı gönderinin
+çevresi istenince forum N'den önceki 5 ve N'den itibaren 15 gönderiyi veriyor; sona yakın bir istekte son 20 gönderiyi.
 
 ### Gerçek cevapta gözlenenler (2026-10-05, yerel ağ, salt-okuma)
 
