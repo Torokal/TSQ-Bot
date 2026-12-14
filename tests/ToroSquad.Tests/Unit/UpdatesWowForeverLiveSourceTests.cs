@@ -458,6 +458,10 @@ public sealed class UpdatesWowForeverLiveSourceTests
         new UpdatesRecoveryOptions { Game = "wow-forever", Items = ["2403040:5", "2406595:1"] }.Validate().Should().ContainSingle("two names, MaxCards 1: refused, not cut")
             .Which.Should().Contain("MaxCards is 1");
         new UpdatesRecoveryOptions().Apply.Should().BeFalse("apply is never on by default");
+        new UpdatesRecoveryOptions().AllowBeforeWindow.Should().BeFalse("the window holds by default");
+        new UpdatesRecoveryOptions { Game = "poe2", AllowBeforeWindow = true }.Validate().Should().ContainSingle("only named posts may reach before the window")
+            .Which.Should().Contain("AllowBeforeWindow needs");
+        new UpdatesRecoveryOptions { Game = "poe2", Items = ["a1"], AllowBeforeWindow = true, Apply = true }.Validate().Should().BeEmpty();
     }
 
     [Fact]

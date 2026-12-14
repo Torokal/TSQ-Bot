@@ -46,6 +46,13 @@ public sealed class UpdatesRecoveryOptions
     /// </summary>
     public bool Apply { get; set; }
 
+    /// <summary>
+    /// True: the named <see cref="Items"/> may have been published before the guild's window for the game started (before it
+    /// turned the game on) — for posting the latest update right after a game was turned on. Off by default; needs
+    /// <see cref="Items"/>: a proposal never reaches past the window.
+    /// </summary>
+    public bool AllowBeforeWindow { get; set; }
+
     public bool IsSet => !string.IsNullOrWhiteSpace(Game);
 
     public IReadOnlyList<string> Validate()
@@ -69,6 +76,8 @@ public sealed class UpdatesRecoveryOptions
             errors.Add(string.Create(CultureInfo.InvariantCulture, $"{Section}:Items names {items.Length} posts but MaxCards is {MaxCards}; name at most MaxCards posts"));
         if (Apply && items.Length == 0)
             errors.Add(Section + ":Apply needs " + Section + ":Items (the exact post ids to post); a proposal is only ever previewed");
+        if (AllowBeforeWindow && items.Length == 0)
+            errors.Add(Section + ":AllowBeforeWindow needs " + Section + ":Items (only named posts may reach before the window)");
         return errors;
     }
 
@@ -91,7 +100,7 @@ public enum RecoveryItemState
     /// <summary>Stored, but not classified as an update: never posted.</summary>
     NotAnUpdate = 3,
 
-    /// <summary>Published before the guild's window for this game started (before it turned the game on): never posted.</summary>
+    /// <summary>Published before the guild's window for this game started (before it turned the game on): not posted unless allowed.</summary>
     BeforeWindow = 4,
 
     /// <summary>No title, no publication time or no link of the provider's own form: never posted.</summary>
@@ -117,7 +126,8 @@ public sealed record RecoveryPlan(GameUpdateDefinition Game, bool Apply, bool Pr
 /// <para>What recovery deliberately does NOT apply, and what it still does: it ignores the baseline mark, the first-seen
 /// rule and the catch-up window (that is what it is for), but never posts a post the guild already has a card of (the
 /// same delivery records as normal cards, so normal rounds and a repeated apply never post it again), never one published
-/// before the guild's window for the game started, never one that is not classified as an update, and never more than the
+/// before the guild's window for the game started (unless <see cref="UpdatesRecoveryOptions.AllowBeforeWindow"/> is set for
+/// the named posts), never one that is not classified as an update, and never more than the
 /// named list (at most <see cref="UpdatesRecoveryOptions.MaxCards"/>) per guild in all. The guild, its module, mode, pause,
 /// subscription and channel are those of a normal card, and the outbox's delivery policy checks the card again on sending.</para>
 /// </summary>
@@ -210,7 +220,7 @@ public sealed class UpdatesRecovery(
                     : delivered.Contains(id) ? RecoveryItemState.Delivered
                     : row.Classification != update ? RecoveryItemState.NotAnUpdate
                     : row.Title is null || row.PublishedAt is null || !provider.IsCanonicalUrl(row.Url) ? RecoveryItemState.Unusable
-                    : window is null || row.PublishedAt < window ? RecoveryItemState.BeforeWindow
+                    : (window is null || row.PublishedAt < window) && !(o.AllowBeforeWindow && named is not null) ? RecoveryItemState.BeforeWindow
                     : RecoveryItemState.Ready;
                 planned.Add(new RecoveryItem(id, row?.Title, row?.PublishedAt, state));
             }
