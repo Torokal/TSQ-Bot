@@ -9,6 +9,8 @@
   "updates.card.line": "Yeni {0} güncellemesi yayınlandı.",
   "updates.card.read_steam": "Steam'de Güncelleme Notlarını Gör",
   "updates.card.read_blizzard": "Blizzard Forumunda Güncelleme Notlarını Gör",
+  "updates.card.read_patch_notes": "Yama notlarını oku",
+  "updates.card.line_patch_notes": "{0} için yeni yama notları yayımlandı.",
   "updates.card.more": "… ve {0} değişiklik daha",
   "updates.card.footer": "Kaynak: {0}",
   "updates.config.channel_invalid": "Bu kanal kullanılamıyor: bu sunucuda, botun görebildiği bir metin kanalı olmalı.",

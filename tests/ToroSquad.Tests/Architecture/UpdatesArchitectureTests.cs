@@ -146,6 +146,7 @@ public sealed partial class UpdatesArchitectureTests
         var gateway = Path.Combine("Providers", "ProviderHttp.cs");
         var steam = Path.Combine("Providers", "SteamNewsUpdateProvider.cs");
         var forumAddresses = Path.Combine("Providers", "BlizzardForumParser.cs");
+        var feedAddresses = Path.Combine("Providers", "AllPatchNotesFeed.cs");
         foreach (var file in SourceFiles(Root()))
         {
             var relative = Path.GetRelativePath(Root(), file);
@@ -156,6 +157,8 @@ public sealed partial class UpdatesArchitectureTests
                 code.Should().NotContain("api.steampowered.com", relative);
             if (relative != forumAddresses)
                 code.Should().NotContain("forums.blizzard.com", relative);
+            if (relative != feedAddresses)
+                code.Should().NotContain("allpatchnotes.com", relative);
             code.Should().NotContain("GetStringAsync", relative).And.NotContain("GetStreamAsync", relative).And.NotContain("GetByteArrayAsync", relative);
             code.Should().NotContain("https://partner.steam-api.com", relative).And.NotContain("Authorization", relative).And.NotContain("&key=", relative).And.NotContain("?key=", relative)
                 .And.NotContain("api_key", relative).And.NotContain("battle.net", relative, "a build number alone is not an update: no version endpoint is read");
@@ -175,12 +178,21 @@ public sealed partial class UpdatesArchitectureTests
         Regex.Matches(forumCode, @"\$""\{Root\}(/[^""{?]*)").Select(m => m.Groups[1].Value).Distinct().Should().BeEquivalentTo(["/latest.json", "/t/"]);
         forumCode.Should().NotContain("/groups/").And.NotContain("/g/").And.NotContain("/search").And.NotContain(".rss");
 
+        // All Patch Notes: the published feed of a game under the site's /g/ root, nothing else (robots.txt allows /g/; /api/
+        // and /auth/ are disallowed). The feed's AI-written description is never read.
+        var feedCode = File.ReadAllText(Path.Combine(Root(), feedAddresses));
+        feedCode.Should().Contain("public const string Host = \"allpatchnotes.com\";").And.Contain("public const string Root = \"https://\" + Host + \"/g/\";")
+            .And.Contain("new Uri(Root + slug + \"/feed.xml\")").And.NotContain("/api/").And.NotContain("/auth/");
+        feedCode.Should().NotContain("\"description\"", "the feed's description is an AI summary: it is not read");
+        feedCode.Should().Contain("DtdProcessing = DtdProcessing.Prohibit").And.Contain("XmlResolver = null");
+
         var src = Path.Combine(CommandManifestTests.RepoRoot(), "src");
         foreach (var file in SourceFiles(src).Where(f => !f.StartsWith(Root(), StringComparison.Ordinal)))
         {
             var code = File.ReadAllText(file);
             var name = Path.GetRelativePath(src, file);
             code.Should().NotContain("api.steampowered.com", name);
+            code.Should().NotContain("allpatchnotes.com", name);
             if (!name.EndsWith("ToroHost.cs", StringComparison.Ordinal)) // the /bot about attribution link
                 code.Should().NotContain("forums.blizzard.com", name);
         }
@@ -288,10 +300,10 @@ public sealed partial class UpdatesArchitectureTests
     [GeneratedRegex(@"https://[^""\s{]*")]
     private static partial Regex HttpsLiteral();
 
-    [GeneratedRegex(@"\b(Steam(News|Parse)|BlizzardForum|Forum(Html|Post|Thread|Parse|Block|List|Heading|Paragraph)|ProviderHttp)[A-Za-z]*\b")]
+    [GeneratedRegex(@"\b(Steam(News|Parse)|BlizzardForum|AllPatchNotes|Forum(Html|Post|Thread|Parse|Block|List|Heading|Paragraph)|ProviderHttp)[A-Za-z]*\b")]
     private static partial Regex SteamIdentifier();
 
-    [GeneratedRegex(@"\b(Cs2|WowForever)(Game|UpdateClassifier|Settings)\b")]
+    [GeneratedRegex(@"\b(Cs2|WowForever|PathOfExile2)(Game|UpdateClassifier|Settings)\b")]
     private static partial Regex GameIdentifier();
 
     [GeneratedRegex(@"(?<![0-9])[0-9]{17,20}(?![0-9])")]

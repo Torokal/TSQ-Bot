@@ -13,6 +13,7 @@ Varsayılan **kapalıdır**: `Updates:Mode=Off` (kaynak isteği yok), her sunucu
 |---|---|---|---|---|
 | Counter-Strike 2 | `cs2` | Steam (`steam`) | AppID `730` | `Cs2UpdateClassifier` |
 | Deadlock | `deadlock` | Steam (`steam`) | AppID `1422450` | `DeadlockUpdateClassifier` |
+| Path of Exile 2 | `poe2` | All Patch Notes RSS (`allpatchnotes`) | `path-of-exile-2` | `PathOfExile2UpdateClassifier` |
 | World of Warcraft: Forever | `wow-forever` | Blizzard forumu (`blizzard`) | forum kategorileri `347,352` (ayar) | `WowForeverUpdateClassifier` |
 
 Yalnızca gerçekten uygulanan oyunlar listelenir; arayüzde yer tutucu oyun yoktur. Her oyun sunucuda ayrı açılır.
@@ -513,6 +514,111 @@ Battle.net sürüm uç noktası (`…/v2/products/wow_classic_beta/versions`) bu
 sürümde okunmuyor**: build numarası neyin değiştiğini söylemez, tek başına kart üretemez ve yalnızca bir sonraki forum
 yoklamasını öne çekmeye yarardı (en çok bir aralık kazanç). Ayrıca beta ürün kodunun canlıda aynı kalacağı garanti değil.
 İleride eklenirse ürün kodu yapılandırma olmalı ve yalnızca forum yoklamasını tetiklemeli. Kodda ürün kodu yoktur.
+
+## Kaynak: All Patch Notes RSS (Path of Exile 2)
+
+**Path of Exile 2** yama notları, All Patch Notes'un (allpatchnotes.com) oyun için yayımladığı RSS akışından okunur:
+`https://allpatchnotes.com/g/path-of-exile-2/feed.xml`. All Patch Notes, Grinding Gear Games'in resmî yama notlarını
+indeksleyen **bağımsız** bir servistir; GGG'nin resmî RSS'i veya API'si değildir. Kartın kaynak etiketi bu yüzden
+"All Patch Notes"tur ve kart onu resmî kaynak gibi sunmaz. APN'nin kendi Discord botu kullanılmaz; paylaşımı TSQ Bot yapar.
+
+**Neden bu kaynak (2026-12-14):** GGG'nin yeni resmî yama notu kategorisi (`pathofexile2.com/community/patch-notes`) için
+belgeli bir RSS/API doğrulanamadı; eski Early Access forumu güncel kaynak değil; Steam AppID 2694490'ın okunan son 30
+resmî duyurusunda yeni hotfix'ler yoktu (Steam-only kapsamı karşılamıyor). GGG'nin iç API'si çözümlenmez, HTML kazınmaz,
+headless tarayıcı yok, Steam'e sessiz geri düşüş yok.
+
+| | |
+|---|---|
+| İstek | `GET https://allpatchnotes.com/g/path-of-exile-2/feed.xml` — tur başına **tek** istek, sunucu sayısından bağımsız; anahtar, giriş, çerez yok; yönlendirme izlenmez |
+| robots.txt | `/` izinli; `/api/`, `/auth/`, `/design/`, `/telegram/` yasaklı; yalnızca adı geçen AI tarayıcıları tümden yasaklı (botun User-Agent'ı `TSQBot` o listede değil) — 2026-12-14'te okundu |
+| Kabul edilen cevap | HTTP 200 ve `application/rss+xml` / `application/xml` / `text/xml`. 200 dönen HTML bir hata sayfası `Malformed`'dır, boş akış değildir |
+| Yoklama | `Updates:AllPatchNotes:PollIntervalMinutes` (15 dk, `MinimumPollInterval`); cevap `max-age=0` diyor, kendi önbellek ömrü yok |
+| Kart bağlantısı | APN'deki yazı sayfası `https://allpatchnotes.com/g/path-of-exile-2/<yazı>`; akıştaki bağlantılar hiçbir zaman ziyaret edilmez |
+
+**Gerçek cevapta gözlenenler (2026-12-14, yerel ağ, salt-okuma):** HTTP 200, `application/rss+xml; charset=utf-8`, 38
+öğe (1.0.0 ana yaması, 1.0.0 Hotfix 1–9, eski 0.5.x yamaları, birkaç Restart/Maintenance). Her öğede `title`, `link`,
+`guid isPermaLink="true"` (yazının APN adresi, `link` ile aynı) ve `pubDate` (RFC 1123); `description` 38 öğenin 22'sinde
+var. Ayrı bir resmî GGG bağlantısı veya kategori/tür alanı yok.
+
+### Okuma ve güvenlik
+
+XML DTD'siz okunur (DTD yasak: varlık genişletme ve dış varlık yok), çözücü yok; bayt (`Updates:MaxResponseBytes`),
+karakter, derinlik (16) ve öğe (200) sınırları var. Kök `rss/channel` olmalı ve kanalın `link`'i oyunun APN sayfası olmalı
+— başka bir oyunun akışı bu oyun diye okunmaz. Bir öğenin `guid`'i ve `link`'i HTTPS, `allpatchnotes.com`, portsuz,
+kimlik bilgisiz, sorgusuz, parçasız ve `/g/path-of-exile-2/<yazı>` yolunda olmalı; başka host, başka oyun veya başka yol
+reddedilir. Yalnızca açıkça aynı olan biçimler birleştirilir (hostun büyük/küçük harfi, tek sondaki eğik çizgi). Bozuk
+tek öğe atlanır ve sayılır; diğerleri okunur. `pubDate` kültürden bağımsız okunur; eksik/okunamayan/gelecekteki tarih
+bilinmiyordur (öyle bir yazı gönderilmez), asla "şimdi" yapılmaz.
+
+**AI özetleri kullanılmaz:** APN'nin `description` alanı AI ile yazılmış bir özet olabiliyor ve bazı hotfix'lerde hiç
+yok. Bu alan **hiç okunmaz** — sınıflandırıcıya, gövdeye, alıntıya, içerik özetine (hash) veya karta girmez. Açıklaması
+olmayan bir hotfix tam geçerli bir yazıdır. Yeni bir AI çağrısı yapılmaz; yazılar ayrıca indirilmez.
+
+### Sınıflandırma (`PathOfExile2UpdateClassifier`, yalnızca başlık)
+
+| Karar | Ne zaman | Gerekçe |
+|---|---|---|
+| `NotUpdate` | mağaza, supporter pack, Twitch drops, oyuncu sayısı, yarışma, fragman, rehber, yayın, satış… | `excluded_topic` |
+| `NotUpdate` | yalnızca restart/bakım ("0.5.5h Restart", "Server Maintenance") | `maintenance_or_restart` |
+| `Ambiguous` | Path of Exile 1'i anan başlık | `other_game_title` |
+| `Update` | "Hotfix" ("1.0.0 Hotfix", "1.0.0 Hotfix 9") | `hotfix` |
+| `Update` | "Patch Notes" ("0.5.5h Patch Notes") | `patch_notes` |
+| `Update` | "Content Update" ("Content Update 1.0.0 — Path of Exile 2: Full Release") | `content_update` |
+| `Ambiguous` | diğer her şey — yalnızca sürüm numarası veya yalnızca "update" kelimesi tür değildir | `untyped_title` (status/log'da görünür, gönderilmez) |
+
+Sürüm/hotfix listesi kodda yoktur; akış tam değişiklik metnini vermediği için madde sayısı veya build şartı da yoktur.
+Gerçek akışta (38 öğe): 34 `Update` (hotfix, patch notes, content update), 4 `NotUpdate` (restart/bakım), 0 `Ambiguous`.
+
+### Kimlik, düzeltme, tekrar
+
+Kimlik RSS `guid`'idir: doğrulanmış kanonik GUID'in SHA-256'sı, küçük harf hex (64 karakter = modülün kimlik sınırı),
+böylece uzun bir GUID asla kesilmez. Başlık ve sürüm kimlik değildir: 1.0.0 ana yaması ve her hotfix ayrı yazıdır. GUID'i
+eksik veya geçersiz bir yazı atlanır; başlığa veya sürüme geri düşülmez. Aynı GUID ikinci turda veya restart'ta ikinci
+kart üretmez; başlığı, bağlantısı veya tarihi değişirse yeni kimlik oluşmaz, mevcut mesaj sessizce düzenlenir. Yalnızca
+AI açıklaması değişirse hash ve kart değişmez. Outbox kaynak anahtarı `allpatchnotes:path-of-exile-2:<kimlik>`.
+Tekrar önleme mevcut gönderim kayıtları ve outbox'tır; ayrı bir tablo yoktur, migration yoktur.
+
+### Kart
+
+"🛠️ Path of Exile 2 Güncellemesi" · başlık (ör. **1.0.0 Hotfix 9**) · "Path of Exile 2 için yeni yama notları yayımlandı." ·
+[Yama notlarını oku](APN yazısı) · "Kaynak: All Patch Notes" · RSS yayın zamanı. Alıntı yoktur (highlights `null`); tek
+embed, mention kapalı, başlık güvenle kaçışlanır. Kart, yayımlanan notun oyuna "şimdi uygulandığını" söylemez — sağlayıcı
+kendi cümlesini seçer (`IGameUpdateProvider.CardLineKey`); diğer oyunların cümlesi değişmez.
+
+### Hatalar ve kapsam
+
+429/Retry-After, zaman aşımı, 5xx, bozuk XML, HTML cevap ve boyut aşımı kendi türleriyle hatadır; "güncelleme yok"
+sayılmaz ve diğer oyunları durdurmaz. Akış en yeni yazıların bir **penceresidir** (38 öğe); sayfalama ve tam arşiv
+doğrulanmadı, bu yüzden 24 saatlik eksiksiz yetişme garantisi verilmez. Bir cevabın en eski yazısı modülün yetişme
+noktasından yeniyse arada görülmemiş yazı olabilir: tur `partial: the feed no longer reaches back to the catch-up point`
+der (`SuccessPartial`), eksik sayısı tahmin edilmez.
+
+### Sınırlar
+
+- **Aracı servis:** APN GGG'den bağımsızdır; yazıyı geç indeksleyebilir, kaçırabilir veya kapatabilir. Kartın gecikmesi
+  APN'nin indeksleme süresi + en çok 15 dakikadır.
+- **Tam metin yok:** akış yama gövdesini vermez; gövdede olup başlığa yansımayan düzeltmeler izlenmez, kart değişiklik
+  listesi göstermez.
+- **GUID değişimi:** APN bir yazının GUID'ini/slug'ını değiştirirse yeni bir kimlik oluşur ve aynı yama ikinci kez kart
+  olabilir; hash bunu çözmez ve farklı hotfix'ler başlık benzerliğiyle birleştirilmez.
+- **Pencere:** uzun bir kesintiden sonra akıştan düşmüş yazılar görülmez (ayrıntı bunu söyler).
+
+### Hedef kanal kurulumu (sahibinin onayıyla; bu sürümde uygulanmadı)
+
+Hedef: kanal `1402912090540347513`. Bu ID kodda **yoktur** (ortak Updates kanalı veya varsayılan değil); sunucunun `poe2`
+aboneliğine oyun başına kanal olarak atanır.
+
+1. Kanalın doğru sunucuda ve metin tabanlı olduğunu, botun **View Channel**, **Send Messages**, **Embed Links** izinlerine
+   sahip olduğunu doğrula.
+2. Oyun **kapalıyken** `/tsq-admin modul:updates islem:game-channel` → `kanal:` alanında ID'si `1402912090540347513` olan
+   kanalı seç → listeden **Path of Exile 2**'yi seç. ("oyun henüz açık değil" yanıtı beklenir.)
+3. `/tsq-admin modul:updates islem:game-enable` → yalnızca **Path of Exile 2**.
+4. `islem:games`, `islem:status`, `islem:doctor` (kanal ve izinler, kaynak, baseline) ve `islem:preview` ile kontrol et.
+   İlk geçerli cevap baseline'dır; mevcut arşiv kanala dökülmez.
+
+Önce oyunu açıp sonra kanal değiştirme. Ortak Updates kanalına, diğer oyunların kanallarına, global `Updates:Mode`'a veya
+duraklatmaya dokunulmaz. Kanal değişikliği geçmişi yeniden göndermez. Geri alma: `islem:game-disable` ile yalnızca
+Path of Exile 2'yi kapatmak.
 
 ## Mod, akış ve hata davranışı
 

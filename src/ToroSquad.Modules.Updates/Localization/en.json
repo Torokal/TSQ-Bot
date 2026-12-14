@@ -9,6 +9,8 @@
   "updates.card.line": "A new {0} update has been released.",
   "updates.card.read_steam": "View the update notes on Steam",
   "updates.card.read_blizzard": "View the update notes on the Blizzard forum",
+  "updates.card.read_patch_notes": "Read the patch notes",
+  "updates.card.line_patch_notes": "New patch notes for {0} have been published.",
   "updates.card.more": "… and {0} more changes",
   "updates.card.footer": "Source: {0}",
   "updates.config.channel_invalid": "This channel cannot be used: it must be a text channel in this server that the bot can see.",

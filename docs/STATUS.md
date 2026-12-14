@@ -739,6 +739,21 @@ invite link and no global command registration. The source code is public under 
   Additive migration `UpdatesGameChannel` (three nullable columns on `updates_subscription`). The slash command
   manifest is unchanged (operations are suggested, not registered).
 
+## TSQ Bot Updates — Path of Exile 2 (2026-12-14, local branch `feat/updates-poe2`)
+
+- **IMPLEMENTED / TESTED_OFFLINE (not committed, not deployed):** fourth game of the Updates module, `poe2`, through the
+  unchanged pipeline, read from All Patch Notes' published RSS feed (`allpatchnotes`; an independent index of GGG's patch
+  notes — the card names "All Patch Notes" as the source, never as GGG). One feed GET per round, every 15 minutes
+  (`Updates:AllPatchNotes:PollIntervalMinutes`). Hardened XML (no DTD, no resolver, bounded), links only of the game's
+  pages at allpatchnotes.com, identity = SHA-256 of the GUID (64 hex), title-only classifier (hotfix / patch notes /
+  content update; marketing, restart and maintenance never post; anything else ambiguous). The feed's AI-written
+  description is never read. Card says patch notes were published (provider sentence `CardLineKey`), no excerpt.
+  `ProviderHttp` gained a narrow XML path; the JSON path is unchanged. No migration; slash command manifest unchanged.
+- **Real source (local network, 2026-12-14, read-only):** `updates check --game poe2` — 38 posts usable, 34 updates,
+  4 restart/maintenance, 0 ambiguous.
+- **Not performed:** commit, push, PR, merge, deploy, Railway change, production DB write, live Discord send. The target
+  channel 1402912090540347513 is NOT in code; setup steps are in docs/updates/TSQ_UPDATES.md ("Hedef kanal kurulumu").
+
 ## TSQ Bot Updates — WoW Forever: newest hotfix replies of a long thread (2026-12-12)
 
 - **Root cause (proven against the forum):** no WoW card after 2026-12-09 01:21Z (2403040:21). Blizzard posted December 9,

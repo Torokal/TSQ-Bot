@@ -21,7 +21,8 @@ namespace ToroSquad.Modules.Updates;
 /// TSQ Bot Updates: one card when a followed game publishes an official update / patch notes post
 /// (docs/updates/TSQ_UPDATES.md). Generic by construction: a game is a registered <see cref="GameUpdateDefinition"/>
 /// (provider + provider game id + classifier) and a provider is an <see cref="IGameUpdateProvider"/>. Registered today:
-/// Counter-Strike 2 and Deadlock on Steam, and World of Warcraft: Forever through Blizzard's posts on the official forum. A separate feature module that depends only on the shared TSQ layers. Inert unless
+/// Counter-Strike 2 and Deadlock on Steam, World of Warcraft: Forever through Blizzard's posts on the official forum, and Path
+/// of Exile 2 through All Patch Notes' RSS feed of its patch notes. A separate feature module that depends only on the shared TSQ layers. Inert unless
 /// Updates:Mode is DryRun or Live; also gated per guild like every optional module (/modules enable updates), needs a
 /// channel (/tsq-admin modul:updates islem:configure) and an explicitly enabled game (islem:game-enable).
 /// </summary>
@@ -67,6 +68,11 @@ public sealed class UpdatesModule : IToroModule
         services.AddHttpClient(BlizzardForumUpdateProvider.HttpClientName).ConfigurePrimaryHttpMessageHandler(ProviderHttp.CreateHandler);
         services.AddSingleton<IGameUpdateProvider, BlizzardForumUpdateProvider>();
 
+        services.AddOptions<AllPatchNotesOptions>().Bind(configuration.GetSection(AllPatchNotesOptions.Section));
+        services.AddSingleton(PathOfExile2Game.Definition);
+        services.AddHttpClient(AllPatchNotesUpdateProvider.HttpClientName).ConfigurePrimaryHttpMessageHandler(ProviderHttp.CreateHandler);
+        services.AddSingleton<IGameUpdateProvider, AllPatchNotesUpdateProvider>();
+
         services.AddSingleton<GameUpdateCatalog>();
 
         services.AddSingleton<UpdateCardRenderer>();
@@ -90,5 +96,6 @@ public sealed class UpdatesModule : IToroModule
         .. (configuration.GetSection(WowForeverSettings.Section).Get<WowForeverSettings>() ?? new WowForeverSettings()).Validate(),
         .. (configuration.GetSection(BlizzardForumOptions.Section).Get<BlizzardForumOptions>() ?? new BlizzardForumOptions()).Validate(),
         .. (configuration.GetSection(UpdatesRecoveryOptions.Section).Get<UpdatesRecoveryOptions>() ?? new UpdatesRecoveryOptions()).Validate(),
+        .. (configuration.GetSection(AllPatchNotesOptions.Section).Get<AllPatchNotesOptions>() ?? new AllPatchNotesOptions()).Validate(),
     ];
 }

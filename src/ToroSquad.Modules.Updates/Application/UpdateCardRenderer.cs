@@ -52,7 +52,7 @@ public sealed class UpdateCardRenderer(ILocalizer localizer)
     {
         var read = localizer.Get(language, provider.ReadLinkKey);
         var description = "**" + DiscordText.Untrusted(title, TitleMax) + "**" + Excerpt(highlights, language) + "\n\n" +
-                          localizer.Get(language, "updates.card.line", game.DisplayName) + "\n\n" +
+                          localizer.Get(language, provider.CardLineKey, game.DisplayName) + "\n\n" +
                           (url is null ? read : "[" + read + "](" + url + ")");
         var embed = new MessageEmbed(
             localizer.Get(language, "updates.card.title", game.ShortName),

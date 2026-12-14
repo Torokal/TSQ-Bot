@@ -305,7 +305,7 @@ public sealed class UpdatesDeadlockTests
 
         var status = (await rig.ConfigAsync(c => c.StatusAsync(TestHost.Admin(Guild), Ct))).Status!;
         status.Games.Select(g => (g.Game.DisplayName, g.ProviderName, g.Enabled)).Should().Equal(
-            ("Counter-Strike 2", "Steam", true), ("Deadlock", "Steam", true), ("World of Warcraft: Forever", "Blizzard", true));
+            ("Counter-Strike 2", "Steam", true), ("Deadlock", "Steam", true), ("Path of Exile 2", "All Patch Notes", false), ("World of Warcraft: Forever", "Blizzard", true));
         (await rig.ConfigAsync(c => c.SetGameChannelAsync(TestHost.Admin(Guild), Deadlock, deadlockChannel.Value, Ct))).Succeeded.Should().BeTrue();
         (await rig.ConfigAsync(c => c.SetGameChannelAsync(TestHost.Admin(Guild), "wow-forever", wowChannel.Value, Ct))).Succeeded.Should().BeTrue();
 

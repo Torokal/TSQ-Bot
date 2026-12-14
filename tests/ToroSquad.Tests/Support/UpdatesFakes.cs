@@ -207,17 +207,21 @@ public sealed class UpdatesRig : IAsyncDisposable
     public static readonly DateTimeOffset Start = new(2026, 10, 1, 10, 0, 0, TimeSpan.Zero);
     private static readonly CancellationToken Ct = CancellationToken.None;
 
-    private UpdatesRig(TestHost host, SteamNewsServer steam, WowForum forum, FakeUpdateProvider? fake, string dataDirectory)
+    private UpdatesRig(TestHost host, SteamNewsServer steam, WowForum forum, ApnFeed apn, FakeUpdateProvider? fake, string dataDirectory)
     {
         Host = host;
         Steam = steam;
         Forum = forum;
+        Apn = apn;
         Fake = fake;
         DataDirectory = dataDirectory;
     }
 
     /// <summary>The scripted Blizzard forum (World of Warcraft: Forever).</summary>
     public WowForum Forum { get; }
+
+    /// <summary>The scripted All Patch Notes feed (Path of Exile 2).</summary>
+    public ApnFeed Apn { get; }
 
     /// <summary>World of Warcraft: Forever runs in its beta profile (see <see cref="CreateAsync"/>).</summary>
     public bool WowBeta { get; private init; }
@@ -243,6 +247,7 @@ public sealed class UpdatesRig : IAsyncDisposable
     {
         var steam = new SteamNewsServer();
         var forum = new WowForum();
+        var apn = new ApnFeed();
         var fake = fakeGame ? new FakeUpdateProvider() : null;
         var overrides = new Dictionary<string, string?> { ["Updates:Mode"] = mode };
         var beta = wowBeta ?? shareWith?.WowBeta ?? true;
@@ -261,6 +266,7 @@ public sealed class UpdatesRig : IAsyncDisposable
         {
             services.AddHttpClient(SteamNewsUpdateProvider.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => new ForwardingHandler(steam));
             services.AddHttpClient(BlizzardForumUpdateProvider.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => new ForwardingHandler(forum));
+            services.AddHttpClient(AllPatchNotesUpdateProvider.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => new ForwardingHandler(apn));
             if (fake is not null)
             {
                 // Exactly what adding a game takes: one definition and (for a new source) one provider.
@@ -270,7 +276,7 @@ public sealed class UpdatesRig : IAsyncDisposable
 
             replace?.Invoke(services);
         });
-        var rig = new UpdatesRig(host, steam, forum, fake, shareWith?.DataDirectory ?? host.Directory) { WowBeta = beta && !wowConfigured };
+        var rig = new UpdatesRig(host, steam, forum, apn, fake, shareWith?.DataDirectory ?? host.Directory) { WowBeta = beta && !wowConfigured };
         rig.AllowChannel(Guild, Channel);
         if (enterMode)
             await rig.Poller.EnterModeAsync(Ct);
