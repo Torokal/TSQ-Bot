@@ -492,6 +492,7 @@ gönderimdeki teslim politikası normal kartla aynıdır.
 | `Updates:Recovery:Items:0…` | Gönderilecek gönderi kimlikleri — **sabit liste**, en çok `MaxCards` tane. Yoksa yalnızca **önizleme önerisi:** izlenen konulardaki en yeni güncelleme (en yeni hotfix günü); arşiv asla önerilmez |
 | `Updates:Recovery:MaxCards` | Sunucu başına toplam kart sınırı (varsayılan 1, en çok 3). `Items` bundan uzunsa başlangıç **reddedilir** (kesilmez, kaydırılmaz) |
 | `Updates:Recovery:Apply` | `false` (varsayılan): yalnızca önizleme, hiçbir şey yazılmaz. `true`: **yalnızca `Items`'taki** hazır gönderiler normal kartla aynı kaynak anahtarı, tür ve gönderim kaydıyla bir kez kuyruğa alınır. `Items` olmadan `Apply=true` başlangıçta reddedilir; öneri asla uygulanmaz |
+| `Updates:Recovery:AllowBeforeWindow` | `false` (varsayılan): sunucu oyunu açmadan önce yayımlanmış gönderi gönderilmez (`BeforeWindow`). `true`: **yalnızca `Items`'taki** gönderiler için bu kural atlanır — bir oyun açıldıktan hemen sonra en son yamayı paylaşmak için. `Items` olmadan başlangıçta reddedilir |
 
 - **Önizleme** başlangıçtan sonraki ilk turda bir kez loglanır (`wow-forever recovery preview … cards=N: 2403040:5 Ready`)
   ve `islem:status` / `islem:doctor`'da "Kurtarma" satırı olarak görünür. Önizleme veritabanına yazmaz.
