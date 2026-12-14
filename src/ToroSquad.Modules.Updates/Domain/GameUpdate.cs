@@ -309,6 +309,12 @@ public interface IGameUpdateProvider
     /// <summary>Localization key of the card's link text for this source.</summary>
     string ReadLinkKey { get; }
 
+    /// <summary>
+    /// Localization key of the card's one sentence (<c>{0}</c> = the game's name). Default: an update was released. A source
+    /// that only says notes were published (not that a change is live) names its own.
+    /// </summary>
+    string CardLineKey => "updates.card.line";
+
     /// <summary>True when <paramref name="url"/> is a link this provider itself would produce (the renderer refuses anything else).</summary>
     bool IsCanonicalUrl(string url);
 

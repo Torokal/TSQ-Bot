@@ -7,8 +7,8 @@ using ToroSquad.Modules.Updates.Domain;
 namespace ToroSquad.Modules.Updates.Providers;
 
 /// <summary>
-/// One bounded JSON answer of a provider request. Anything but <see cref="UpdateFetchOutcome.Ok"/> is a failure with its
-/// kind; <see cref="Body"/> is only set on success.
+/// One bounded answer of a provider request (JSON, or XML for a feed). Anything but <see cref="UpdateFetchOutcome.Ok"/> is a
+/// failure with its kind; <see cref="Body"/> is only set on success.
 /// </summary>
 public sealed record ProviderHttpAnswer(UpdateFetchOutcome Outcome, int? HttpStatus, ReadOnlyMemory<byte> Body, TimeSpan? CacheLifetime, TimeSpan? RetryAfter, string? Detail)
 {
@@ -18,13 +18,28 @@ public sealed record ProviderHttpAnswer(UpdateFetchOutcome Outcome, int? HttpSta
 }
 
 /// <summary>
-/// The one way this module's providers talk HTTP: a GET of a fixed, provider-built address that answers JSON. No API key,
-/// no credentials header, no cookies. Redirects are not followed, the body is bounded, there is no inline retry (the poller
-/// backs off), and every failure is reported as its own kind — never as an empty answer.
+/// The one way this module's providers talk HTTP: a GET of a fixed, provider-built address that answers JSON — or, for a
+/// feed, XML (<see cref="GetXmlAsync"/>; an RSS or XML media type only, never HTML). No API key, no credentials header, no
+/// cookies. Redirects are not followed, the body is bounded, there is no inline retry (the poller backs off), and every
+/// failure is reported as its own kind — never as an empty answer.
 /// </summary>
 public sealed class ProviderHttp(IHttpClientFactory factory, IOptions<UpdatesOptions> options, TimeProvider clock, ILogger<ProviderHttp> logger)
 {
-    public async Task<ProviderHttpAnswer> GetJsonAsync(string clientName, Uri address, CancellationToken cancellationToken)
+    private static readonly string[] JsonTypes = ["application/json"];
+    private static readonly string[] XmlTypes = ["application/rss+xml", "application/xml", "text/xml"];
+
+    public Task<ProviderHttpAnswer> GetJsonAsync(string clientName, Uri address, CancellationToken cancellationToken) =>
+        GetAsync(clientName, address, "application/json", JsonTypes, "JSON", cancellationToken);
+
+    /// <summary>
+    /// A feed: the same GET, accepting only an RSS or XML media type. An HTML page (an error page answered with 200, a
+    /// challenge) is refused as malformed, never read as an empty feed. The body is returned as bytes; parsing is the caller's.
+    /// </summary>
+    public Task<ProviderHttpAnswer> GetXmlAsync(string clientName, Uri address, CancellationToken cancellationToken) =>
+        GetAsync(clientName, address, "application/rss+xml, application/xml;q=0.9, text/xml;q=0.8", XmlTypes, "XML", cancellationToken);
+
+    private async Task<ProviderHttpAnswer> GetAsync(string clientName, Uri address, string accept, IReadOnlyCollection<string> mediaTypes, string kind,
+        CancellationToken cancellationToken)
     {
         var o = options.Value;
         var http = factory.CreateClient(clientName);
@@ -34,7 +49,7 @@ public sealed class ProviderHttp(IHttpClientFactory factory, IOptions<UpdatesOpt
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, address);
             request.Headers.UserAgent.ParseAdd(o.UserAgent);
-            request.Headers.Accept.ParseAdd("application/json");
+            request.Headers.Accept.ParseAdd(accept);
 
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             var status = (int)response.StatusCode;
@@ -48,8 +63,8 @@ public sealed class ProviderHttp(IHttpClientFactory factory, IOptions<UpdatesOpt
                 return Fail(UpdateFetchOutcome.HttpError, status, $"HTTP {status}");
 
             var mediaType = response.Content.Headers.ContentType?.MediaType ?? "";
-            if (!mediaType.Equals("application/json", StringComparison.OrdinalIgnoreCase))
-                return Fail(UpdateFetchOutcome.Malformed, status, $"content type '{Short(mediaType)}' is not JSON");
+            if (!mediaTypes.Contains(mediaType, StringComparer.OrdinalIgnoreCase))
+                return Fail(UpdateFetchOutcome.Malformed, status, $"content type '{Short(mediaType)}' is not {kind}");
             if (response.Content.Headers.ContentLength is { } declared && declared > o.MaxResponseBytes)
                 return Fail(UpdateFetchOutcome.TooLarge, status, $"declared {declared} bytes > {o.MaxResponseBytes}");
 
