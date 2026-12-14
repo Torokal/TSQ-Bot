@@ -189,5 +189,48 @@ public sealed class UpdatesPathOfExile2Tests
             "this guild's game channel, the other guild's common channel — never mixed");
     }
 
+    [Fact]
+    public async Task The_latest_patch_published_before_the_game_was_turned_on_is_posted_only_when_explicitly_allowed_and_only_once()
+    {
+        await using var rig = await BaselinedAsync();
+        var hotfix = ApnFeedId("1-0-0-hotfix");
+        var window = (await rig.GameStatusAsync(Guild, Poe2)).Source!.BaselineAt;
+        window.Should().NotBeNull();
+        rig.Host.Clock.Advance(TimeSpan.FromMinutes(20));
+
+        Dictionary<string, string?> Recovery(bool allow) => new()
+        {
+            ["Updates:Recovery:Game"] = Poe2,
+            ["Updates:Recovery:Items:0"] = hotfix,
+            ["Updates:Recovery:Apply"] = "true",
+            ["Updates:Recovery:AllowBeforeWindow"] = allow ? "true" : "false",
+        };
+
+        // Without the option the window holds: the hotfix was published before the guild turned the game on.
+        await using var held = await UpdatesRig.CreateAsync(shareWith: rig, extra: Recovery(allow: false));
+        held.AllowChannel(Guild, PoeChannel);
+        held.Apn.Posts.AddRange(History);
+        (await held.ConfigAsync(c => c.StatusAsync(TestHost.Admin(Guild), Ct))).Status!.Recovery!.Guilds.Single().Items.Single().State
+            .Should().Be(RecoveryItemState.BeforeWindow);
+        await held.PollAsync();
+        await held.DeliverAsync();
+        held.Host.Transport.SendCalls.Should().Be(0);
+
+        // With it, exactly the named post is posted once, to the game's own channel.
+        held.Host.Clock.Advance(TimeSpan.FromMinutes(20));
+        await using var allowed = await UpdatesRig.CreateAsync(shareWith: held, extra: Recovery(allow: true));
+        allowed.AllowChannel(Guild, PoeChannel);
+        allowed.Apn.Posts.AddRange(History);
+        await allowed.PollAsync();
+        await allowed.DeliverAsync();
+        var card = allowed.Host.Transport.Messages.Should().ContainSingle().Subject;
+        (card.Channel, card.Message.Embed!.Url).Should().Be((PoeChannel, "https://allpatchnotes.com/g/path-of-exile-2/1-0-0-hotfix"));
+        card.Message.Embed.Timestamp.Should().Be(Start.AddDays(-2), "the feed's own publication time");
+
+        await allowed.PollAsync(TimeSpan.FromMinutes(20));
+        await allowed.DeliverAsync();
+        allowed.Host.Transport.SendCalls.Should().Be(1, "applied again, the delivered post is never posted twice");
+    }
+
     private static string ApnFeedId(string slug) => ToroSquad.Modules.Updates.Providers.AllPatchNotesParser.ExternalId(ApnFeed.PostUrl(slug));
 }

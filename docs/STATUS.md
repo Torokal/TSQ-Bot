@@ -739,7 +739,13 @@ invite link and no global command registration. The source code is public under 
   Additive migration `UpdatesGameChannel` (three nullable columns on `updates_subscription`). The slash command
   manifest is unchanged (operations are suggested, not registered).
 
-## TSQ Bot Updates — Path of Exile 2 (2026-12-14, local branch `feat/updates-poe2`)
+## TSQ Bot Updates — recovery may post a named post from before the game was turned on (2026-12-14)
+
+- `Updates:Recovery:AllowBeforeWindow` (default false, needs `Items`): the named posts may have been published before the
+  guild turned the game on — so the latest Path of Exile 2 patch can be shared right after the game was enabled. Still
+  exactly the named posts, once, to the game's channel, with the normal delivery records.
+
+## TSQ Bot Updates — Path of Exile 2 (2026-12-14)
 
 - **IMPLEMENTED / TESTED_OFFLINE (not committed, not deployed):** fourth game of the Updates module, `poe2`, through the
   unchanged pipeline, read from All Patch Notes' published RSS feed (`allpatchnotes`; an independent index of GGG's patch
