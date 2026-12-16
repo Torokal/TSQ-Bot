@@ -23,6 +23,21 @@ public sealed class FakeSorAi : IAiChatClient
     /// <summary>Runs inside the request, after it was recorded and before the answer is returned.</summary>
     public Func<Task>? During { get; set; }
 
+    /// <summary>Runs inside EVERY request (not cleared): holds concurrent calls open.</summary>
+    public Func<Task>? Hold { get; set; }
+
+    private int _inFlight;
+
+    /// <summary>The most calls that were running at the same time.</summary>
+    public int MaxInFlight { get; private set; }
+
+    /// <summary>A web answer: the text plus the search evidence and citations the provider would report.</summary>
+    public FakeSorAi AnswerWeb(string text, AiWebEvidence web, AiUsage? usage = null)
+    {
+        _script.Enqueue(_ => new AiChatResult(AiFailure.None, text, "stop", usage ?? new AiUsage(1500, 200, 0, 0, 4, 1, 0, 0), TimeSpan.FromSeconds(6), 200, Web: web));
+        return this;
+    }
+
     public FakeSorAi Answer(string text, string? memoryJson = null, string finish = "stop", AiUsage? usage = null)
     {
         var body = memoryJson is null ? text : text + "\n<<<HAFIZA>>>\n" + memoryJson;
@@ -38,14 +53,31 @@ public sealed class FakeSorAi : IAiChatClient
 
     public async Task<AiChatResult> CompleteAsync(AiChatRequest request, CancellationToken cancellationToken)
     {
-        Requests.Add(request);
-        if (During is { } during)
+        lock (Requests)
         {
-            During = null;
-            await during();
+            Requests.Add(request);
+            MaxInFlight = Math.Max(MaxInFlight, ++_inFlight);
         }
 
-        return _script.Count > 0 ? _script.Dequeue()(request) : new AiChatResult(AiFailure.None, "Tamam.", "stop", new AiUsage(10, 5, 0), TimeSpan.Zero, 200);
+        try
+        {
+            if (During is { } during)
+            {
+                During = null;
+                await during();
+            }
+
+            if (Hold is { } hold)
+                await hold();
+
+            lock (Requests)
+                return _script.Count > 0 ? _script.Dequeue()(request) : new AiChatResult(AiFailure.None, "Tamam.", "stop", new AiUsage(10, 5, 0), TimeSpan.Zero, 200);
+        }
+        finally
+        {
+            lock (Requests)
+                _inFlight--;
+        }
     }
 
     /// <summary>Everything the model saw in one request except the constant system message (all other messages joined).</summary>
@@ -120,7 +152,7 @@ public sealed class RecordingSorResponder : ISorResponder
     public string Answer => string.Join("\n", Delivered[^1].Parts);
 }
 
-/// <summary>A test host with TSQ Sor enabled in a guild and the scripted provider in place of OpenCode Go.</summary>
+/// <summary>A test host with TSQ Sor enabled in a guild and the scripted provider in place of the DeepSeek API.</summary>
 public sealed class SorKit : IAsyncDisposable
 {
     public static readonly GuildId Guild = new(4242);

@@ -83,7 +83,7 @@ public sealed partial class SummaryFlowTests
         prompt.User.Should().Contain("""{"m":"m009","u":"Monfy","re":"m008","t":"Evet, şimdi oldu."}""");
 
         var posted = string.Join("\n", responder.Public.Single());
-        posted.Should().StartWith("# Son Mesajların Özeti\n\n## Ana konu\nOyun ayarı sorunu konuşuldu.");
+        posted.Should().StartWith("# Son Mesajların Özeti\n-# Yapay zekâ tarafından oluşturuldu; hata içerebilir.\n\n## Ana konu\nOyun ayarı sorunu konuşuldu.");
         posted.Should().Contain("- **Oyun ayarları:** Monfy config'in önce çalışmadığını, yeniden başlatınca düzeldiğini söyledi.");
         posted.Should().NotContain("{").And.NotContain("[").And.NotContain("m00").And.NotContain("\"");
         responder.Private.Should().BeEmpty();
@@ -104,7 +104,7 @@ public sealed partial class SummaryFlowTests
         prompt.MaxOutputTokens.Should().BeNull();
         prompt.User.Should().Contain("\nToro: Oyunu yeniden başlattın mı?\nMonfy: Evet, şimdi oldu.\n</transcript>");
         prompt.User.Should().NotContain("\"m\":").And.NotContain("<records>");
-        responder.Public.Single().Should().Equal(Answer);
+        responder.Public.Single().Should().Equal(Published);
         world.AllLogs.Should().Contain("generation_mode=Legacy");
     }
 

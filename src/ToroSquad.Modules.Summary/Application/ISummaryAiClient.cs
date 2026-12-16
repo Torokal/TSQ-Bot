@@ -5,7 +5,7 @@ public enum SummaryAiFailure
 {
     None = 0,
 
-    /// <summary>No API key configured: no request was sent.</summary>
+    /// <summary>No API key configured, or a provider setting is unsupported: no request was sent.</summary>
     NotConfigured = 1,
 
     /// <summary>No answer within <see cref="SummaryOptions.RequestTimeoutSeconds"/>, or HTTP 408 from the provider.</summary>
@@ -23,7 +23,7 @@ public enum SummaryAiFailure
     /// <summary>HTTP 401: authentication refused — the key is invalid, expired or revoked.</summary>
     Unauthorized = 6,
 
-    /// <summary>Any other 4xx (not 401, 403, 408, 429): unknown model, invalid request, region or plan setting.</summary>
+    /// <summary>Any other 4xx (400 invalid format, 422 invalid parameters, …): the request or its settings.</summary>
     Rejected = 7,
 
     /// <summary>A success status whose body is not the expected JSON.</summary>
@@ -34,13 +34,23 @@ public enum SummaryAiFailure
 
     /// <summary>HTTP 403: the request is outside the key's permissions or an account/provider policy — not necessarily a bad key.</summary>
     Forbidden = 10,
+
+    /// <summary>HTTP 402: the provider account has no balance left. Not a wrong key.</summary>
+    InsufficientBalance = 11,
+
+    /// <summary>The provider's content review refused the input (400 "Content Exists Risk") or the answer (<c>content_filter</c>).</summary>
+    ContentRefused = 12,
+
+    /// <summary>A 200 answer that did not finish normally (an error object, aborted, out of resources, unknown finish reason).</summary>
+    Incomplete = 13,
 }
 
 /// <summary>Token counts as the provider reported them (null when it did not).</summary>
-/// <param name="InputTokens"><c>usage.prompt_tokens</c>.</param>
-/// <param name="OutputTokens"><c>usage.completion_tokens</c> (includes reasoning tokens).</param>
+/// <param name="InputTokens"><c>usage.prompt_tokens</c> (cache hits + misses).</param>
+/// <param name="OutputTokens"><c>usage.completion_tokens</c> (includes reasoning and safety-review tokens).</param>
 /// <param name="ReasoningTokens"><c>usage.completion_tokens_details.reasoning_tokens</c>.</param>
-public sealed record SummaryAiUsage(int? InputTokens, int? OutputTokens, int? ReasoningTokens)
+/// <param name="CachedInputTokens">The cache hits among the input tokens.</param>
+public sealed record SummaryAiUsage(int? InputTokens, int? OutputTokens, int? ReasoningTokens, int? CachedInputTokens = null)
 {
     public static SummaryAiUsage None { get; } = new(null, null, null);
 }
@@ -62,39 +72,35 @@ public sealed record SummaryAiResult(
 {
     public bool Succeeded => Failure == SummaryAiFailure.None;
 
-    public static SummaryAiResult Failed(SummaryAiFailure failure, TimeSpan latency, int? status = null, string? providerError = null, TimeSpan? retryAfter = null) =>
-        new(failure, null, null, SummaryAiUsage.None, latency, status, providerError, retryAfter);
-}
-
-/// <summary>How one request tells the model about hidden reasoning. The two shapes were each checked against the gateway.</summary>
-public enum SummaryThinking
-{
-    /// <summary><c>thinking: {"type": "disabled"}</c> and no <c>reasoning_effort</c> (the DeepSeek shape).</summary>
-    Disabled = 0,
-
-    /// <summary>No <c>thinking</c> object, <c>reasoning_effort</c> only (models that list effort levels but no on/off switch).</summary>
-    EffortOnly = 1,
+    public static SummaryAiResult Failed(SummaryAiFailure failure, TimeSpan latency, int? status = null, string? providerError = null, TimeSpan? retryAfter = null,
+        SummaryAiUsage? usage = null) =>
+        new(failure, null, null, usage ?? SummaryAiUsage.None, latency, status, providerError, retryAfter);
 }
 
 /// <summary>
-/// The model and reasoning shape of ONE request, when it is not the configured legacy request: the grounded mode's generator
-/// and reviewer each carry their own. <paramref name="RequestTimeout"/> is that request's own deadline (null keeps
-/// <see cref="SummaryOptions.RequestTimeoutSeconds"/>). Nothing here is a fallback: a request has exactly one profile and
-/// is sent once.
+/// A grounded-mode request that is not the legacy request: the generator (writes the draft) or the reviewer (checks it). Both
+/// use the same model with thinking disabled — different tasks, prompts, deadlines and checks, NOT two independent models.
+/// <paramref name="RequestTimeout"/> is that request's own deadline. Nothing here is a fallback: a request is sent once.
 /// </summary>
-public sealed record SummaryAiProfile(string Model, SummaryThinking Thinking, string? ReasoningEffort, TimeSpan? RequestTimeout = null);
+public sealed record SummaryAiProfile(string Stage, TimeSpan RequestTimeout);
 
 /// <summary>
-/// One summary request to one configured model. Implementations send exactly one inference request per call — no retry, no
-/// fallback model — and never throw for provider problems (every failure is a <see cref="SummaryAiResult"/>).
+/// One summary request to the official DeepSeek API. Implementations send exactly one inference request per call — no retry,
+/// no fallback model — and never throw for provider problems (every failure is a <see cref="SummaryAiResult"/>).
 /// </summary>
 public interface ISummaryAiClient
 {
-    /// <summary>The configured model id (for logs).</summary>
+    /// <summary>The model id (for logs).</summary>
     string Model { get; }
 
-    /// <summary>False when no API key is configured: /ozetle answers "not configured" without any request.</summary>
+    /// <summary>
+    /// False when no API key is configured or a provider setting is unsupported: /ozetle answers "not configured" without any
+    /// request (and without reading the channel).
+    /// </summary>
     bool IsConfigured { get; }
+
+    /// <summary>Why the path is closed although a key is set (the names of unsupported settings), or null.</summary>
+    string? ProviderProblem { get; }
 
     Task<SummaryAiResult> SummarizeAsync(SummaryPromptMessages prompt, CancellationToken cancellationToken);
 }

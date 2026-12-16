@@ -51,6 +51,19 @@ public static partial class SummaryOutput
     }
 
     /// <summary>
+    /// The AI-generated notice, added for display only after normalization and validation: one small line directly UNDER the
+    /// title, so the first line stays <see cref="SummaryPrompt.Title"/> (the earlier-summary marker <see cref="SummaryHistory"/>
+    /// looks for) and the notice never enters a prompt, a check or a later summary's input.
+    /// </summary>
+    public static string WithDisclosure(string summary, string notice)
+    {
+        if (!summary.StartsWith(SummaryPrompt.Title, StringComparison.Ordinal))
+            return summary;
+        var rest = summary[SummaryPrompt.Title.Length..].TrimStart('\n');
+        return SummaryPrompt.Title + "\n-# " + notice.Replace("\n", " ", StringComparison.Ordinal) + "\n\n" + rest;
+    }
+
+    /// <summary>
     /// Discord's native spoiler syntax only: the transcript's <c>&lt;spoiler&gt;</c> tags and escaped <c>\|\|</c> the model may
     /// echo become <c>||</c>, and an unclosed spoiler is closed at the end — hidden text is never shown by mistake.
     /// </summary>

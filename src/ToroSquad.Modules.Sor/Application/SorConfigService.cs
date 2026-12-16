@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using ToroSquad.Ai;
 using ToroSquad.Core;
+using ToroSquad.Core.Guilds;
 using ToroSquad.Core.Security;
 using ToroSquad.Infrastructure.Persistence;
 using ToroSquad.Modules.Sor.Persistence;
@@ -22,11 +23,31 @@ public sealed record SorDoctorLine(bool Ok, string Key, IReadOnlyList<object> Ar
 /// operation that reads anyone's conversations or notes.
 /// </summary>
 public sealed class SorConfigService(ToroDbContext db, SorSettingsReader reader, [Microsoft.Extensions.DependencyInjection.FromKeyedServices(SorModule.ModuleIdValue)] IAiChatClient ai,
-    IOptions<SorOptions> options, TimeProvider clock)
+    IOptions<SorOptions> options, TimeProvider clock, SorProvider provider, DeepSeekApiKey key, SorStatus status, GuildSettingsService guilds)
 {
     public SorOptions Options => options.Value;
 
     public bool IsConfigured => ai.IsConfigured;
+
+    /// <summary>Whether the key is set (never its value).</summary>
+    public bool KeySet => key.IsSet;
+
+    public SorProvider Provider => provider;
+
+    public SorStatus Status => status;
+
+    /// <summary>TODAY's totals in the guild's time zone (null when nothing was asked today) — not merely the latest stored day.</summary>
+    public async Task<SorUsageDay?> TodayAsync(ActorContext actor, CancellationToken ct)
+    {
+        if (!Authorize.Require(actor, actor.GuildId, Authorize.ServerSettings).IsAllowed)
+            return null;
+        var settings = await guilds.GetAsync(actor.GuildId, ct);
+        var zone = GuildTime.TryResolve(settings.TimeZoneId, out var resolved) ? resolved : TimeZoneInfo.Utc;
+        var day = SorStore.DayKey(clock.GetUtcNow(), zone);
+        var u = await db.Set<SorGuildUsageEntity>().AsNoTracking().FirstOrDefaultAsync(x => x.GuildId == actor.GuildId.Value && x.DayKey == day, ct);
+        return u is null ? null : new SorUsageDay(u.DayKey, u.Requests, u.Completed, u.ProviderFailures, u.Timeouts, u.ParseFailures, u.DeliveryFailures,
+            u.Discarded, u.UnknownUsage, u.InputTokens, u.OutputTokens, u.ReasoningTokens, u.CachedInputTokens);
+    }
 
     /// <summary>The guild's settings for an admin screen; null when the caller may not manage the server.</summary>
     public async Task<SorGuildSettings?> GetAsync(ActorContext actor, CancellationToken ct) =>
@@ -100,7 +121,7 @@ public sealed class SorConfigService(ToroDbContext db, SorSettingsReader reader,
             u.Discarded, u.UnknownUsage, u.InputTokens, u.OutputTokens, u.ReasoningTokens, u.CachedInputTokens)).ToList();
     }
 
-    /// <summary>Configuration only — key present (never its value), endpoint, model id, limits, the tables — and no paid request.</summary>
+    /// <summary>Configuration only — key present (never its value), the fixed official endpoint, model, web search, limits, the tables — and no request of any kind.</summary>
     public async Task<IReadOnlyList<SorDoctorLine>> DoctorAsync(ActorContext actor, CancellationToken ct)
     {
         if (!Authorize.Require(actor, actor.GuildId, Authorize.ServerSettings).IsAllowed)
@@ -108,10 +129,14 @@ public sealed class SorConfigService(ToroDbContext db, SorSettingsReader reader,
         var settings = options.Value;
         var lines = new List<SorDoctorLine>
         {
-            new(ai.IsConfigured, ai.IsConfigured ? "admin.sor.doctor.key_ok" : "admin.sor.doctor.key_missing", [OpenCodeGo.ApiKeyVariable]),
-            new(OpenCodeGo.IsValidBaseUrl(settings.BaseUrl), "admin.sor.doctor.endpoint", [settings.BaseUrl]),
-            new(OpenCodeGo.IsValidModel(settings.Model), "admin.sor.doctor.model", [settings.Model, settings.DisableThinking ? "disabled" : "enabled", settings.MaxOutputTokens, settings.RequestTimeoutSeconds]),
+            new(key.IsSet, key.IsSet ? "admin.sor.doctor.key_ok" : "admin.sor.doctor.key_missing", [DeepSeek.ApiKeyVariable]),
+            new(provider.Supported, provider.Supported ? "admin.sor.doctor.endpoint" : "admin.sor.doctor.endpoint_unsupported",
+                [DeepSeek.ChatCompletionsUri.ToString(), string.Join(", ", provider.UnsupportedSettings)]),
+            new(true, "admin.sor.doctor.model", [DeepSeek.Model, settings.DisableThinking ? "disabled" : "enabled", settings.MaxOutputTokens, settings.RequestTimeoutSeconds]),
+            new(true, settings.WebSearchEnabled ? "admin.sor.doctor.web_on" : "admin.sor.doctor.web_off", [settings.WebRequestTimeoutSeconds]),
         };
+        if (provider.LegacySettings.Count > 0 || provider.IgnoredSettings.Count > 0)
+            lines.Add(new SorDoctorLine(true, "admin.sor.doctor.legacy", [string.Join(", ", provider.LegacySettings.Concat(provider.IgnoredSettings))]));
         var problems = settings.Validate();
         lines.Add(new SorDoctorLine(problems.Count == 0, problems.Count == 0 ? "admin.sor.doctor.options_ok" : "admin.sor.doctor.options_bad", [string.Join("; ", problems)]));
         var guild = await reader.GetAsync(actor.GuildId, ct);

@@ -54,15 +54,18 @@ public sealed class SorModule : IToroModule
         services.AddSingleton<IModelContributor, SorModelContributor>();
         services.AddAdminOperations(SorAdminOperations.Definition);
 
-        // The ONE shared key and endpoint (the same as TSQ Özet), with this module's own client name and honest User-Agent.
-        services.AddOpenCodeGoApiKey(configuration[OpenCodeGo.ApiKeyVariable]);
-        services.AddOpenCodeGoHttpClient(HttpClientName, sp =>
-        {
-            var options = sp.GetRequiredService<IOptions<SorOptions>>().Value;
-            return (options.BaseUrl, options.RequestTimeout + TimeSpan.FromSeconds(5), UserAgent(sp.GetService<ProductInfo>()?.Version));
-        });
-        services.AddKeyedSingleton<IAiChatClient>(ModuleIdValue, (sp, _) => new OpenCodeGoChatClient(
-            sp.GetRequiredService<IHttpClientFactory>(), HttpClientName, sp.GetRequiredService<OpenCodeGoApiKey>(), sp.GetRequiredService<TimeProvider>()));
+        // The ONE shared key (the same as TSQ Özet) and the fixed official endpoint, with this module's own client name and
+        // honest User-Agent. The backstop covers the longest request (the web one) plus a margin.
+        services.AddDeepSeekApiKey(configuration[DeepSeek.ApiKeyVariable]);
+        services.AddDeepSeekHttpClient(HttpClientName, sp =>
+            (sp.GetRequiredService<IOptions<SorOptions>>().Value.LongestRequestTimeout + TimeSpan.FromSeconds(5), UserAgent(sp.GetService<ProductInfo>()?.Version)));
+        var ignored = configuration.GetSection(SorOptions.Section).GetChildren().Select(c => c.Key)
+            .Where(k => SorOptions.IgnoredSettings.Contains(k, StringComparer.OrdinalIgnoreCase)).Select(k => SorOptions.Section + ":" + k).ToList();
+        services.AddSingleton(sp => SorProvider.Create(sp.GetRequiredService<IOptions<SorOptions>>().Value, ignored,
+            sp.GetService<Microsoft.Extensions.Logging.ILogger<SorModule>>()));
+        services.AddKeyedSingleton<IAiChatClient>(ModuleIdValue, (sp, _) => new DeepSeekChatClient(
+            sp.GetRequiredService<IHttpClientFactory>(), HttpClientName, sp.GetRequiredService<DeepSeekApiKey>(), sp.GetRequiredService<TimeProvider>(),
+            settingsSupported: sp.GetRequiredService<SorProvider>().Supported));
 
         services.AddSingleton<SorThrottle>();
         services.AddSingleton<SorStatus>();

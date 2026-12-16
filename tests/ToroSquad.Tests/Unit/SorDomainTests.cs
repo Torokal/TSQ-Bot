@@ -223,17 +223,36 @@ public sealed class SorDomainTests
     private static SorNote Note(long id, SorMemoryKind kind, string text) => new(id, 2, kind, text, SorMemoryScope.Private, null, "st" + id, DateTimeOffset.UnixEpoch.AddDays(id));
 
     [Fact]
-    public void Sor_has_its_own_explicit_single_request_profile_equal_to_the_summary_legacy_one()
+    public void Sor_has_two_explicit_request_kinds_on_the_official_model()
     {
         var sor = new SorOptions();
-        var summary = new SummaryOptions();
-        var request = sor.Request([new AiMessage(AiRole.User, "x")]);
-        (request.Model, request.Thinking, request.ReasoningEffort, request.Temperature, request.TopP, request.MaxOutputTokens, request.Timeout)
-            .Should().Be((summary.Model, AiThinking.Disabled, (string?)null, summary.Temperature, summary.TopP, summary.MaxOutputTokens, summary.RequestTimeout));
-        sor.BaseUrl.Should().Be(summary.BaseUrl).And.Be(OpenCodeGo.DefaultBaseUrl);
+        var plain = sor.Request([new AiMessage(AiRole.User, "x")]);
+        var web = sor.Request([new AiMessage(AiRole.User, "x")], web: true);
+        (plain.Thinking, plain.MaxOutputTokens, plain.Timeout, plain.WebSearch).Should().Be((AiThinking.Disabled, 1200, TimeSpan.FromSeconds(25), false));
+        (web.Thinking, web.MaxOutputTokens, web.Timeout, web.WebSearch).Should().Be((AiThinking.Disabled, 1200, TimeSpan.FromSeconds(45), true));
+        new SorOptions { DisableThinking = false }.Request([], web: true).Thinking.Should().Be(AiThinking.Disabled, "the web tool never runs with thinking on");
+        new SorOptions { DisableThinking = false }.Request([]).Thinking.Should().Be(AiThinking.Enabled);
+        sor.LongestRequestTimeout.Should().Be(TimeSpan.FromSeconds(45));
+        (sor.BaseUrl, sor.Model).Should().Be(((string?)null, (string?)null));
 
-        var body = Encoding.UTF8.GetString(OpenCodeGo.RequestBody(request));
-        body.Should().Be("""{"model":"deepseek-v4.1-flash","messages":[{"role":"user","content":"x"}],"max_tokens":1200,"temperature":0.3,"top_p":0.9,"thinking":{"type":"disabled"},"stream":false}""");
+        Encoding.UTF8.GetString(DeepSeek.RequestBody(plain)).Should().Be(
+            """{"model":"deepseek-flash","messages":[{"role":"user","content":"x"}],"thinking":{"type":"disabled"},"safety_check":{"level":"high"},"stream":false,"max_tokens":1200}""");
+        Encoding.UTF8.GetString(DeepSeek.RequestBody(web)).Should().Be(
+            """{"model":"deepseek-flash","messages":[{"role":"user","content":"x"}],"thinking":{"type":"disabled"},"safety_check":{"level":"high"},"tools":[{"type":"deepseek_web_search"}],"stream":false,"max_tokens":1200}""");
+    }
+
+    [Theory]
+    [InlineData(null, null, true, 0)]
+    [InlineData("https://opencode.ai/zen/go/v1/", "deepseek-v4.1-flash", true, 2)]
+    [InlineData("https://api.deepseek.com/", "deepseek-flash", true, 0)]
+    [InlineData("https://proxy.example/", null, false, 0)]
+    [InlineData(null, "deepseek-v4-pro", false, 0)]
+    public void Former_sor_provider_settings_are_mapped_or_close_the_path(string? baseUrl, string? model, bool supported, int legacy)
+    {
+        var provider = SorProvider.Create(new SorOptions { BaseUrl = baseUrl, Model = model }, [], null);
+        provider.Supported.Should().Be(supported);
+        provider.LegacySettings.Should().HaveCount(legacy);
+        new SorOptions { BaseUrl = baseUrl, Model = model }.Validate().Should().BeEmpty("never a startup failure");
     }
 
     [Fact]
@@ -242,9 +261,10 @@ public sealed class SorDomainTests
         new SorOptions().Validate().Should().BeEmpty();
         (new SorOptions().UserCooldownSeconds, new SorOptions().UserDailyLimit, new SorOptions().GuildDailyLimit, new SorOptions().MaxConcurrentRequests,
             new SorOptions().MaxQuestionLength, new SorOptions().MaxInputTokens, new SorOptions().MaxOutputTokens, new SorOptions().MaxMemoryItemsPerRequest)
-            .Should().Be((10, 30, 300, 1, 4000, 6000, 1200, 6));
-        new SorOptions { Model = "a b" }.Validate().Should().ContainSingle(e => e.Contains("Model", StringComparison.Ordinal));
-        new SorOptions { BaseUrl = "http://x/" }.Validate().Should().ContainSingle(e => e.Contains("BaseUrl", StringComparison.Ordinal));
+            .Should().Be((5, 50, 1000, 5, 4000, 6000, 1200, 6));
+        (new SorOptions().WebSearchEnabled, new SorOptions().WebRequestTimeoutSeconds, new SorOptions().RequestTimeoutSeconds).Should().Be((true, 45, 25));
+        new SorOptions { WebRequestTimeoutSeconds = 5 }.Validate().Should().ContainSingle(e => e.Contains("WebRequestTimeoutSeconds", StringComparison.Ordinal));
+        new SorOptions { MaxConcurrentRequests = 6 }.Validate().Should().ContainSingle(e => e.Contains("MaxConcurrentRequests", StringComparison.Ordinal));
         new SorOptions { UserDailyLimit = 400, GuildDailyLimit = 300 }.Validate().Should().ContainSingle(e => e.Contains("exceed", StringComparison.Ordinal));
         new SorLimits(10, 30, 300, 9, 60, 24).Problems().Should().ContainSingle(p => p.Contains("MaxContextTurns", StringComparison.Ordinal));
         new SorLimits(10, 30, 300, 8, 60 * 25, 24).Problems().Should().NotBeEmpty("the idle window cannot outlive the history");

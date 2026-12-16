@@ -134,6 +134,9 @@ public sealed partial class SummaryService(
 
     public bool IsConfigured => ai.IsConfigured;
 
+    /// <summary>The names of unsupported provider settings that keep the AI path closed, or null.</summary>
+    public string? ProviderProblem => ai.ProviderProblem;
+
     public async Task<SummaryOutcome> RunAsync(SummaryRequest request, ISummaryDiscord discord, ISummaryResponder responder)
     {
         var trace = TraceCodes.New();
@@ -306,7 +309,7 @@ public sealed partial class SummaryService(
             : summary is not null ? SummaryAiFailure.None
             : grounded is null ? SummaryAiFailure.EmptyOutput : SummaryAiFailure.InvalidResponse;
         LogInference(logger, trace, failure == SummaryAiFailure.None ? "ok" : "failed", failure, decisive.HttpStatus, decisive.ProviderError,
-            grounded is null ? ai.Model : settings.GroundedGeneratorModel,
+            ai.Model,
             messageCount, truncatedCount, droppedCount, result.Usage.InputTokens,
             result.Usage.OutputTokens, result.Usage.ReasoningTokens, result.FinishReason, (long)result.Latency.TotalMilliseconds,
             ids.Guild, ids.Channel, ids.Member, mode, modeSource);
@@ -315,8 +318,8 @@ public sealed partial class SummaryService(
             // Which stage ended the run, if any: a failed or refused generator answer, or a failed or refused review.
             var failedStage = failure == SummaryAiFailure.None ? "none" : review is null ? "generator" : "reviewer";
             LogPipeline(logger, trace, review is null ? 1 : 2, draftAccepted, failedStage,
-                settings.GroundedGeneratorModel, Count(result.Usage.InputTokens), Count(result.Usage.OutputTokens), Count(result.Usage.ReasoningTokens), (long)result.Latency.TotalMilliseconds,
-                review is null ? "not_called" : settings.GroundedReviewerModel,
+                ai.Model, Count(result.Usage.InputTokens), Count(result.Usage.OutputTokens), Count(result.Usage.ReasoningTokens), (long)result.Latency.TotalMilliseconds,
+                review is null ? "not_called" : ai.Model,
                 review is null ? "not_called" : Count(review.Usage.InputTokens), review is null ? "not_called" : Count(review.Usage.OutputTokens),
                 review is null ? "not_called" : Count(review.Usage.ReasoningTokens), review is null ? 0 : (long)review.Latency.TotalMilliseconds,
                 (long)(result.Latency + (review?.Latency ?? TimeSpan.Zero)).TotalMilliseconds, ids.Guild, ids.Channel);
@@ -333,7 +336,7 @@ public sealed partial class SummaryService(
             return SummaryOutcome.AiFailed;
         }
 
-        var parts = SummaryOutput.Split(summary);
+        var parts = SummaryOutput.Split(SummaryOutput.WithDisclosure(summary, T("summary.ai_disclosure")));
         if (!await responder.PostPublicAsync(parts))
         {
             // Not a successful summary (nothing is in the channel): only the short failure cooldown.
@@ -361,6 +364,9 @@ public sealed partial class SummaryService(
         SummaryAiFailure.Unauthorized => "summary.provider_auth",
         SummaryAiFailure.Forbidden => "summary.provider_forbidden",
         SummaryAiFailure.Rejected => "summary.provider_refused",
+        SummaryAiFailure.InsufficientBalance => "summary.provider_balance",
+        SummaryAiFailure.ContentRefused => "summary.content_refused",
+        SummaryAiFailure.Incomplete => "summary.empty_output",
         _ => "summary.provider_unavailable",
     };
 

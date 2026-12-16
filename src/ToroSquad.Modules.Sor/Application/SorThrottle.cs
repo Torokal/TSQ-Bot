@@ -61,7 +61,7 @@ public sealed class SorThrottle(IOptions<SorOptions> options, TimeProvider clock
     /// <summary>The provider asked to slow down: no request before the wait it gave (bounded) or the default.</summary>
     public void BackOff(TimeSpan? retryAfter)
     {
-        var wait = retryAfter is { } w && w > TimeSpan.Zero ? (w > OpenCodeGo.MaxRetryAfter ? OpenCodeGo.MaxRetryAfter : w) : DefaultBackoff;
+        var wait = retryAfter is { } w && w > TimeSpan.Zero ? (w > DeepSeek.MaxRetryAfter ? DeepSeek.MaxRetryAfter : w) : DefaultBackoff;
         lock (_gate)
         {
             var until = clock.GetUtcNow() + wait;
@@ -89,7 +89,10 @@ public sealed class SorThrottle(IOptions<SorOptions> options, TimeProvider clock
 }
 
 /// <summary>How the last /sor ended, for /bot status (categories only — never text).</summary>
-public sealed record SorLastRun(DateTimeOffset At, string Outcome, string? Failure, int? HttpStatus, string? Trace);
+public sealed record SorLastRun(DateTimeOffset At, string Outcome, string? Failure, int? HttpStatus, string? Trace, bool Web = false);
+
+/// <summary>Counters since the process started (not stored): requests with and without the web tool, completed searches, sources shown.</summary>
+public sealed record SorWebCounters(long Requests, long WebRequests, long Searches, long FailedSearches, long Citations);
 
 /// <summary>Remembered outcome of the last run (in memory; a restart forgets it, which is harmless).</summary>
 public sealed class SorStatus
@@ -99,4 +102,25 @@ public sealed class SorStatus
     public SorLastRun? Last => Volatile.Read(ref _last);
 
     public void Record(SorLastRun run) => Volatile.Write(ref _last, run);
+
+    private long _requests;
+    private long _webRequests;
+    private long _searches;
+    private long _failedSearches;
+    private long _citations;
+
+    /// <summary>One provider call (success or not): its kind and web evidence counts.</summary>
+    public void Count(bool web, AiChatResult result)
+    {
+        Interlocked.Increment(ref _requests);
+        if (!web)
+            return;
+        Interlocked.Increment(ref _webRequests);
+        Interlocked.Add(ref _searches, result.WebEvidence.CompletedSearches.Count);
+        Interlocked.Add(ref _failedSearches, result.WebEvidence.FailedSearches);
+        Interlocked.Add(ref _citations, result.WebEvidence.Citations.Count);
+    }
+
+    public SorWebCounters Counters => new(Interlocked.Read(ref _requests), Interlocked.Read(ref _webRequests), Interlocked.Read(ref _searches),
+        Interlocked.Read(ref _failedSearches), Interlocked.Read(ref _citations));
 }

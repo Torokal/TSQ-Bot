@@ -137,7 +137,7 @@ public sealed partial class SummaryFlowTests
         (await world.RunAsync(responder)).Should().Be(SummaryOutcome.Posted);
 
         world.Ai.Calls.Should().Be(1, "one run never mixes two modes");
-        responder.Public.Single().Should().Equal(Answer);
+        responder.Public.Single().Should().Equal(Published);
     }
 
     [Fact]

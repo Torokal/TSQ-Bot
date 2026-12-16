@@ -23,6 +23,9 @@ public sealed partial class SummaryFlowTests
     private const string SecretName = "GizliİsimUye";
     private const string Answer = "# Son Mesajların Özeti\n\n## Ana konu\nCEVAP-METNİ-9x derbi konuşuldu.\n\n## Önemli noktalar\n- **Futbol:** Konuşuldu.\n\n## Genel atmosfer\nSamimi.";
 
+    /// <summary>What is posted for <see cref="Answer"/>: the AI notice right under the title (display only).</summary>
+    private const string Published = "# Son Mesajların Özeti\n-# Yapay zekâ tarafından oluşturuldu; hata içerebilir.\n\n## Ana konu\nCEVAP-METNİ-9x derbi konuşuldu.\n\n## Önemli noktalar\n- **Futbol:** Konuşuldu.\n\n## Genel atmosfer\nSamimi.";
+
     private static readonly GuildId Guild = new(689812743242514448);
     private static readonly ChannelId Here = new(1200000000000000001);
     private static readonly ChannelId Other = new(1200000000000000002);
@@ -72,9 +75,11 @@ public sealed partial class SummaryFlowTests
 
         public int Calls => Volatile.Read(ref _calls);
 
-        public string Model => "deepseek-v4.1-flash";
+        public string Model => "deepseek-flash";
 
         public bool IsConfigured { get; set; } = true;
+
+        public string? ProviderProblem { get; set; }
 
         public Task<SummaryAiResult> SummarizeAsync(SummaryPromptMessages prompt, CancellationToken cancellationToken)
         {
@@ -220,7 +225,7 @@ public sealed partial class SummaryFlowTests
         world.Discord.Fetches.Should().Be(1);
         responder.Deferred.Should().BeTrue();
         responder.Private.Should().BeEmpty();
-        responder.Public.Should().ContainSingle().Which.Should().Equal(Answer);
+        responder.Public.Should().ContainSingle().Which.Should().Equal(Published);
         world.Ai.Prompts.Single().User.Should().Contain(Secret, "the transcript reaches the model").And.Contain(SecretName);
         world.Ai.Prompts.Single().System.Should().Be(SummaryPrompt.System);
     }
@@ -477,7 +482,7 @@ public sealed partial class SummaryFlowTests
         await world.RunAsync(new FakeResponder());
 
         var logs = world.AllLogs;
-        logs.Should().Contain("message_count=12").And.Contain("input_tokens=3000").And.Contain("latency_ms=6000").And.Contain("model=deepseek-v4.1-flash");
+        logs.Should().Contain("message_count=12").And.Contain("input_tokens=3000").And.Contain("latency_ms=6000").And.Contain("model=deepseek-flash");
         logs.Should().NotContain(Secret).And.NotContain("GİZLİ").And.NotContain(SecretName);
         logs.Should().NotContain("derbi mesajı").And.NotContain("CEVAP-METNİ").And.NotContain("Son Mesajların Özeti");
         logs.Should().NotContain("özetleyicisisin", "the prompt is never logged");
@@ -506,10 +511,10 @@ public sealed partial class SummaryFlowTests
 
         var first = await health.CheckAsync(CancellationToken.None);
         first.Overall.Should().Be(ToroSquad.Core.Modules.HealthState.Healthy);
-        // The configured generation: the global mode, HOW MANY canary channels (never their ids) and the two grounded models.
+        // The configured generation: the global mode, HOW MANY canary channels (never their ids) and the one model.
         var generation = first.Entries.Single(e => e.Component == SummaryHealthCheck.GenerationComponent);
         (generation.State, generation.DetailKey).Should().Be((ToroSquad.Core.Modules.HealthState.Healthy, "summary.health.generation"));
-        generation.Args.Should().Equal("Legacy", 2, "glm-5.3-flash", "deepseek-v4.1-flash");
+        generation.Args.Should().Equal("Legacy", 2, "deepseek-flash");
         generation.Args!.Select(a => a.ToString()).Should().NotContain(Here.Value.ToString());
         world.Ai.Respond = _ => Task.FromResult(SummaryAiResult.Failed(SummaryAiFailure.Unauthorized, TimeSpan.Zero, 401, "authentication_error"));
         var failed = new FakeResponder();

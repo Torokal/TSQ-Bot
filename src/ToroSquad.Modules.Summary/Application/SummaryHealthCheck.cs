@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.Extensions.Options;
+using ToroSquad.Ai;
 using ToroSquad.Core.Messaging;
 using ToroSquad.Core.Modules;
 
@@ -19,7 +20,9 @@ public sealed class SummaryHealthCheck(SummaryService summaries, IOptions<Summar
 
     public Task<ModuleHealthReport> CheckAsync(CancellationToken cancellationToken)
     {
-        var entry = !summaries.IsConfigured
+        var entry = summaries.ProviderProblem is { } problem
+            ? new HealthEntry(Component, HealthState.NotConfigured, "summary.health.provider_unsupported", [problem])
+            : !summaries.IsConfigured
             ? new HealthEntry(Component, HealthState.NotConfigured, "summary.health.not_configured")
             : summaries.LastRun switch
             {
@@ -33,7 +36,7 @@ public sealed class SummaryHealthCheck(SummaryService summaries, IOptions<Summar
             };
         var settings = options.Value;
         var generation = new HealthEntry(GenerationComponent, HealthState.Healthy, "summary.health.generation",
-            [settings.GenerationMode.ToString(), settings.GroundedCanaryChannelIds.Length, settings.GroundedGeneratorModel, settings.GroundedReviewerModel]);
+            [settings.GenerationMode.ToString(), settings.GroundedCanaryChannelIds.Length, DeepSeek.Model]);
         return Task.FromResult(new ModuleHealthReport(Module, [entry, generation]));
     }
 }

@@ -49,7 +49,7 @@ public sealed class SorCleanup(ToroDbContext db, SorMemoryStore memory, IOptions
 
         var conversations = await SorWrites.RunAsync(db, () => memory.DeleteConversationsAsync(expired.Distinct().ToList(), ct), ct);
 
-        var generatingCutoff = now - settings.RequestTimeout - TimeSpan.FromMinutes(2);
+        var generatingCutoff = now - settings.LongestRequestTimeout - TimeSpan.FromMinutes(2); // the web request is the longest
         var stale = await db.Set<SorRequestEntity>().Where(r => r.State == SorRequestState.Generating && r.UpdatedAt < generatingCutoff)
             .ExecuteUpdateAsync(s => s.SetProperty(r => r.State, SorRequestState.Unknown).SetProperty(r => r.Failure, "unknown:restart").SetProperty(r => r.UpdatedAt, now), ct);
         var pendingCutoff = now - PendingLifetime;
