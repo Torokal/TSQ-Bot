@@ -13,7 +13,7 @@ Türkçe özet çıkarır. Özet kanala herkesin görebileceği normal bir Disco
 ## Akış
 
 1. Aşağıdaki denetimler anında yapılır; herhangi biri tutmazsa cevap **yalnızca kullanana görünür** (ephemeral), geçmiş
-   okunmaz ve AI isteği yapılmaz. Sırasıyla: rol, API anahtarı, kanal türü, üyenin ve botun **Kanalı Görüntüle + Mesaj
+   okunmaz ve AI isteği yapılmaz. Sırasıyla: rol, API anahtarı (ve desteklenen sağlayıcı ayarları), kanal türü, üyenin ve botun **Kanalı Görüntüle + Mesaj
    Geçmişini Oku** izni, aynı kanalda süren özet, cooldown'lar ve eşzamanlılık sınırı.
 2. Komut yalnızca kullanana görünen "düşünüyor" durumuyla onaylanır.
 3. Geçmiş REST ile yeniden eskiye taranır (aşağıdaki "Önceki özet ve 100 mesaj kuralı"). Thread'de yalnızca thread'in kendisi
@@ -23,7 +23,8 @@ Türkçe özet çıkarır. Özet kanala herkesin görebileceği normal bir Disco
    (aşağıda) bir yeniden deneme değil, kabul edilmiş taslağın denetimidir.
 6. Cevap deterministik olarak temizlenir: kod bloğu ve giriş cümlesi atılır, ana başlık tam olarak
    `# Son Mesajların Özeti` yapılır, alt başlıklar `##` olur, `@everyone`/`@here` etkisizleştirilir. Spoiler'lar Discord'un
-   kendi `||…||` biçiminde tutulur (ayrıntı: "Spoiler koruması").
+   kendi `||…||` biçiminde tutulur (ayrıntı: "Spoiler koruması"). Ardından başlığın hemen altına yapay zekâ uyarı satırı
+   eklenir (`-# Yapay zekâ tarafından oluşturuldu; hata içerebilir.`; ayrıntı: "Yapay zekâ sağlayıcısı").
 7. Özet gerekirse 2000 karakterlik parçalara bölünür. Bölme önce `##` bölümlerinden, sonra madde, satır ve boşluk
    sınırlarından yapılır; kelime ortasından ve spoiler span'ının içinden kesilmez. Parçalar **herkese açık** normal mesajlar olarak ve ping atmadan
    gönderilir (allowed mentions boş). Ardından kullanıcıya özel onay mesajı silinir.
@@ -86,16 +87,36 @@ Discord'da `||…||` ile gizlenmiş bilgi özette de gizli kalır; spoiler dış
 
 | Ayar | Değer |
 |---|---|
-| Uç nokta | OpenCode Go, OpenAI uyumlu `POST https://opencode.ai/zen/go/v1/chat/completions` |
-| Model | `Summary:Model` = `deepseek-v4.1-flash` (API model ID'si; CLI'daki `opencode-go/` öneki yok, `/models` listesinden doğrulandı) |
-| Ayarlar | `thinking: {"type": "disabled"}` (**`reasoning_effort` gönderilmez**), `temperature: 0.3`, `top_p: 0.9`, `max_tokens: 1200`, `stream: false`; tool yok, web araması yok |
-| Oturum | Her özet için yeni rastgele `x-opencode-session` (GUID); içinde sunucu, kanal, isim veya metin yok |
-| User-Agent | `TSQBot/<sürüm> SummaryModule (+https://github.com/Torokal/TSQ-Bot)` (dürüst tanıtım; kodlama ajanı taklidi yok) |
-| Zaman aşımı | 25 sn; aşılırsa istek iptal edilir ve kanala hiçbir şey gönderilmez |
-| Retry | **Yok.** 400/401/403/404, 429, 5xx, ağ hatası ve zaman aşımı olduğu gibi döner. Tekrar denemek isteyen üye `/ozetle`'yi yeniden çalıştırır. |
-| Üye mesajı (her birinde takip kodu) | 401 (`Unauthorized`) → kimlik doğrulama reddi (anahtar geçersiz, süresi dolmuş veya iptal edilmiş olabilir); 403 (`Forbidden`) → erişim/yetki/politika reddi (anahtarın geçersiz olduğu anlamına gelmez); diğer 4xx (`Rejected`: 400, 404, 422 …) → istek, model veya hesap ayarı sorunu; 429 → "yoğun", sağlayıcı `Retry-After` gönderdiyse "… {süre} sonra tekrar deneyin" (en fazla 1 saat gösterilir; otomatik yeniden deneme yok); 408 ve zaman aşımı → "zamanında hazırlanamadı"; 5xx ve ağ hatası → "Özet servisi şu anda kullanılamıyor. Daha sonra tekrar deneyin."; boş/geçersiz cevap → "özet oluşturulamadı" |
+| Uç nokta | **Resmî DeepSeek API**: `POST https://api.deepseek.com/chat/completions` (sabit; anahtar yalnız son URI tam olarak bu uç nokta olduğu doğrulandıktan sonra eklenir) |
+| Model | `deepseek-flash` — Legacy, Grounded üretici ve Grounded denetçi için **aynı** model |
+| Kimlik doğrulama | `Authorization: Bearer <DEEPSEEK_API_KEY>`; Sor ile aynı tek anahtar |
+| Ayarlar | `thinking: {"type": "disabled"}` (API varsayılanı thinking açık olduğu için her zaman açıkça gönderilir), `safety_check: {"level": "high"}` (DeepSeek içerik denetimi), `stream: false`, `max_tokens`; **web araması asla yok**, tool yok |
+| Hiç gönderilmez | temperature, top_p, reasoning_effort, tool_choice, response_format, kullanıcı kimlikleri, oturum başlığı (`x-opencode-session` kaldırıldı) |
+| Profiller | Legacy: 1200 token / 25 sn. Grounded üretici: 2000 token / 35 sn. Grounded denetçi: 2000 token / 25 sn. Üretici ve denetçi aynı modelin iki ayrı görevidir, iki bağımsız model değildir |
+| User-Agent | `TSQBot/<sürüm> SummaryModule (+https://github.com/Torokal/TSQ-Bot)` (dürüst tanıtım) |
+| Taşıma | Çağrı başına tek HTTP gönderimi; yönlendirme izlenmez, çerez yok, cevap en fazla 512 KiB |
+| Zaman aşımı | Profile göre (yukarıda); aşılırsa istek iptal edilir ve kanala hiçbir şey gönderilmez |
+| Retry | **Yok.** 400/401/402/403/404, 429, 5xx, ağ hatası ve zaman aşımı olduğu gibi döner; yedek model yok. Tekrar denemek isteyen üye `/ozetle`'yi yeniden çalıştırır. |
+| Üye mesajı (her birinde takip kodu) | 401 (`Unauthorized`) → kimlik doğrulama reddi (anahtar geçersiz, süresi dolmuş veya iptal edilmiş olabilir); 402 (`InsufficientBalance`) → "Özet servisi şu anda kullanılamıyor (sağlayıcı hesabının bakiyesi yetersiz: HTTP 402). Bu bir anahtar hatası değil…"; 403 (`Forbidden`) → erişim/yetki/politika reddi (anahtarın geçersiz olduğu anlamına gelmez); içerik denetimi reddi (`ContentRefused`: 400 "Content Exists Risk" veya `finish_reason=content_filter`) → "Bu mesajlar sağlayıcının içerik denetiminden geçmediği için özet oluşturulamadı."; diğer 4xx (`Rejected`: 400, 404, 422 …) → istek veya hesap ayarı sorunu; 429 → "yoğun", sağlayıcı `Retry-After` gönderdiyse "… {süre} sonra tekrar deneyin" (en fazla 1 saat gösterilir; otomatik yeniden deneme yok); 408 ve zaman aşımı → "zamanında hazırlanamadı"; 5xx ve ağ hatası → "Özet servisi şu anda kullanılamıyor. Daha sonra tekrar deneyin."; boş/geçersiz/eksik cevap (`Incomplete`: gövdede hata nesnesi, `aborted`, `insufficient_system_resource`, bilinmeyen bitiş — boş cevap gibi işlenir) → "özet oluşturulamadı" |
 
-**Thinking kapalı ve `reasoning_effort` yok.** DeepSeek'te `reasoning_effort` (low/high/max) thinking modunun ayarıdır;
+**Yapay zekâ uyarısı.** Yayımlanan her özette başlığın hemen altında küçük bir satır bulunur:
+`-# Yapay zekâ tarafından oluşturuldu; hata içerebilir.` Satır yalnız gösterim içindir ve doğrulama/temizlemeden sonra
+eklenir: ilk satır yine `# Son Mesajların Özeti` olduğu için önceki özet algılaması çalışmaya devam eder; uyarı hiçbir
+prompta, kontrole veya sonraki özetin girdisine girmez.
+
+**Eski ayarlar (açılışta hiçbir zaman hata değildir).** `Summary:BaseUrl`, `Summary:Model`, `Summary:GroundedGeneratorModel`,
+`Summary:GroundedReviewerModel` artık yalnız uyumluluk denetimidir. Boş veya resmî değer → sorun yok. Bilinen eski
+varsayılanlar (`https://opencode.ai/zen/go/v1/`, eğik çizgili/çizgisiz; `deepseek-v4.1-flash`, `glm-5.3-flash`) resmî uç
+noktaya/modele eşlenir ve **ayarın adını** (değerini değil) veren tek bir uyarı logu yazılır. Başka herhangi bir değer yalnız
+Özet'in AI yolunu kapatır: istek gönderilmez, anahtar gönderilmez; `/bot status` desteklenmeyen ayarın adını gösterir.
+`Temperature`, `TopP`, `ReasoningEffort` ve `GroundedGeneratorReasoningEffort` kabul edilir ama etkisizdir.
+
+> **Geçmiş (eski sağlayıcı).** 2026-12-17 değişikliğinden önce Özet OpenCode Go üzerinden çalışıyordu
+> (`https://opencode.ai/zen/go/v1/`, Legacy ve denetçi `deepseek-v4.1-flash`, Grounded üretici `glm-5.3-flash`,
+> `temperature 0.3`/`top_p 0.9`, özet başına rastgele `x-opencode-session`). Aşağıdaki tarihli ölçümler, denemeler ve model
+> adları (GLM-5.3-Flash, DeepSeek V4.1 Flash, `reasoning_effort`) o sağlayıcıya aittir; bugünkü istek biçimini anlatmaz.
+
+**Thinking kapalı (geçmiş not, eski sağlayıcı).** DeepSeek'te `reasoning_effort` (low/high/max) thinking modunun ayarıdır;
 thinking'i kapatan tek sinyal `thinking: {"type": "disabled"}`'dır. İkisini birlikte göndermek çelişkili bir istektir.
 2026-09-29 geçmişi:
 
@@ -105,15 +126,14 @@ thinking'i kapatan tek sinyal `thinking: {"type": "disabled"}`'dır. İkisini bi
 - Yalnızca `disabled` (bugünkü istek): 0 reasoning, 757 cevap token'ı, 8,4 sn, `stop`, biçim eksiksiz. Bu tek bir teşhis
   çağrısıdır; kararlılık canlıda izlenir.
 
-**Paylaşılan taşıma (2026-10-26).** İstek gövdesi, HTTP gönderimi, cevap ayrıştırma ve hata sınıflandırması TSQ Sor ile
-ortak `ToroSquad.Ai` katmanına taşındı (`OpenCodeGoChatClient`); `OpenCodeSummaryAiClient` artık yalnız özet promptunu bu
-modülün profiline (legacy, grounded generator veya reviewer) çevirir. Anahtar, uç nokta, istek baytları, zaman aşımları,
-User-Agent (`SummaryModule`), retry'sızlık ve hata kategorileri değişmedi (regresyon testleri bayt bayt karşılaştırır).
-Promptlar, kaynak/spoiler doğrulaması, rol ve mesaj eşikleri, cooldown'lar ve legacy/grounded davranışı bu modülde kalır;
-Özet hâlâ tablo kullanmaz ve Sor'a referans vermez.
+**Paylaşılan taşıma.** İstek gövdesi, HTTP gönderimi, cevap ayrıştırma ve hata sınıflandırması TSQ Sor ile ortak
+`ToroSquad.Ai` katmanındadır (`DeepSeekChatClient`; 2026-10-26'da OpenCode Go için kurulan katman 2026-12-17'de resmî
+DeepSeek taşımasına çevrildi). `DeepSeekSummaryAiClient` yalnız özet promptunu bu modülün profiline (legacy, grounded
+üretici veya denetçi) çevirir. Promptlar, kaynak/spoiler doğrulaması, rol ve mesaj eşikleri, cooldown'lar ve
+legacy/grounded davranışı bu modülde kalır; Özet hâlâ tablo kullanmaz ve Sor'a referans vermez.
 
-`Summary:DisableThinking=false` ayarı thinking'i açar: `thinking: {"type": "enabled"}` ve `reasoning_effort: <ReasoningEffort>`
-gönderilir.
+`Summary:DisableThinking=false` ayarı thinking'i yalnız **Legacy** isteği için açabilir (`thinking: {"type": "enabled"}`;
+`reasoning_effort` gönderilmez). Grounded istekleri her zaman thinking kapalıdır.
 
 `max_tokens` 1200'dür, spesifikasyondaki yaklaşık 700 değil. Reasoning olmadan yalnızca cevabı taşıması gerekiyor (150–250
 kelime, ölçümde 640–760 token); 1200 uzun sohbetler için pay bırakır. Model yine de sınıra takılırsa yarım kalan son satır atılır.
@@ -155,6 +175,10 @@ yok).
 
 ## Üretim modu: Legacy ve Grounded
 
+> *Bu kutudaki tarihli notlar ve aşağıdaki değerlendirme bölümleri eski sağlayıcıyla (OpenCode Go; üretici GLM-5.3-Flash,
+> denetçi DeepSeek V4.1 Flash) yapılmıştır ve geçmiş kayıttır. Bugün iki aşama da resmî DeepSeek API'sinde `deepseek-flash`
+> ile, thinking kapalı çalışır; bu modelle Grounded hiç denenmedi. Üretimin Legacy olması değişmedi.*
+>
 > **Güncel durum (2026-10-03):** Üretim **Legacy** modunda. Grounded kodu mevcut ama **kapalı**
 > (`TOROSQUAD_Summary__GenerationMode=Legacy`). Grounded #54'ten sonra etkinleştirildi ve aynı gün geri alındı: gerçek 100
 > mesajlık üç çalıştırmadan biri yayımlandı (çıktı 1661/2000 token), ikisi 2000 token sınırında kesildi
@@ -231,28 +255,29 @@ ve gönderim davranışı aynıdır; yalnızca üretim yolu Grounded olur (en fa
 Geri dönüş: `Summary:GenerationMode=Legacy` (ortam değişkeni `TOROSQUAD_Summary__GenerationMode`). Değişiklik yalnızca sonraki
 komutları etkiler; eski özetler, sayaçlar ve cooldown'lar değişmez. İki modda da rol, 100 mesaj, cooldown, gönderim, log ve
 gizlilik kuralları aynıdır. İstek sayısı farklıdır: Legacy **tek** AI isteği yapar; Grounded **en fazla iki** (taslak + denetim).
-Legacy isteğinin modeli, thinking ayarı, temperature, top_p, timeout ve `max_tokens` değeri değişmemiştir.
+Legacy isteğinin timeout (25 sn) ve `max_tokens` (1200) değeri Grounded'den bağımsızdır; üç istek de aynı modeli
+(`deepseek-flash`) kullanır.
 
 **Legacy:** yukarıda anlatılan `Ad: mesaj` transcript'i ve modelin yazdığı Markdown (hafif temizleme). `max_tokens` 1200.
 
 **Grounded:** aynı mesajlar, ilişkileriyle birlikte gönderilir ve model kaynak göstererek cevap verir. İki aşamalıdır:
 
-1. **Üretici** (`GroundedGeneratorModel`, varsayılan `glm-5.3-flash`): kayıtlardan v4 taslağını yazar. İstek `thinking` alanı
-   olmadan ve `reasoning_effort: low` ile gider (bu modelin Go'daki metadata'sı aç/kapa değil, yalnızca efor seviyeleri listeler).
+1. **Üretici** (`deepseek-flash`, thinking kapalı, 2000 token, 35 sn): kayıtlardan v4 taslağını yazar.
+   (`GroundedGeneratorModel` artık yalnız uyumluluk denetimidir; eskiden varsayılanı `glm-5.3-flash` idi.)
 2. **Doğrulayıcı (kod):** taslak aşağıdaki bütün kontrollerden geçer. Geçmezse hat biter; denetçi çağrılmaz.
-3. **Denetçi** (`GroundedReviewerModel`, varsayılan `deepseek-v4.1-flash`): sıfırdan özet yazmaz. Aynı kayıtları, zorunlu spoiler
+3. **Denetçi** (aynı model `deepseek-flash`, ayrı görev; thinking kapalı, 2000 token, 25 sn; `GroundedReviewerModel` yalnız
+   uyumluluk denetimidir): sıfırdan özet yazmaz. Aynı kayıtları, zorunlu spoiler
    kaynaklarını ve kabul edilmiş taslağı alır; taslaktaki her bilgiyi kayıtlarla karşılaştırır (olumlu/olumsuz, sonradan düzeltme
    veya güncelleme, değişen sayı, soru/öneri/görüşün gerçek gibi yazılması, kişi karışıklığı, plan–point çelişkisi) ve kayıtların
    açıkça desteklemediği spesifik bilgiyi (isim, oyun, ürün, sayı…) çıkarır ya da düzeltir. Yeni konu ekleyemez, üslup için
-   yeniden yazmaz; zorunlu spoiler kapsamasını korur. İstek üretimde doğrulanmış biçimdedir: `thinking: disabled`,
-   `reasoning_effort` yok. Çıktısı yine **tam** v4 JSON'dur; `review`, `issues`, `confidence` gibi alanlar yoktur.
+   yeniden yazmaz; zorunlu spoiler kapsamasını korur. Çıktısı yine **tam** v4 JSON'dur; `review`, `issues`, `confidence` gibi alanlar yoktur.
 4. **Aynı doğrulayıcı, baştan:** denetçinin cevabı taslağın yerine geçer ve aynı kontrollerden sıfırdan geçer; "taslakta böyle
    yazıyordu" kanıt değildir. Geçerse Markdown üretilir ve gönderilir.
 
 Herhangi bir aşama başarısız olursa (üretici isteği, taslağın doğrulaması, denetçi isteği, denetlenmiş cevabın doğrulaması)
 **herkese açık özet gönderilmez**. Üçüncü istek, yeniden deneme, başka denetçi veya Legacy'e düşme yoktur; kabul edilmiş taslak
 denetim olmadan yayımlanmaz. Başarılı özet cooldown'u yalnızca son Markdown Discord'a gönderilince başlar; diğer durumlarda kısa
-başarısızlık cooldown'u uygulanır. Her isteğin kendi zaman aşımı vardır: üretici 35 saniye (`GroundedGeneratorTimeoutSeconds`; aynı üretici isteği denemelerde 5 ile 25+ saniye arasında sürdü), denetçi 25 saniye (`GroundedReviewerTimeoutSeconds`); Legacy isteği 25 saniyede kalır. En kötü durumda hat 35 + 25 saniye sürebilir; bu bir kuyruk veya yeniden deneme değildir, her aşama yine yalnızca bir kez çağrılır. Denetim bir modelin yaptığı kontroldür,
+başarısızlık cooldown'u uygulanır. Her isteğin kendi zaman aşımı vardır: üretici 35 saniye (`GroundedGeneratorTimeoutSeconds`; eski sağlayıcıdaki üretici isteği denemelerde 5 ile 25+ saniye arasında sürdü), denetçi 25 saniye (`GroundedReviewerTimeoutSeconds`); Legacy isteği 25 saniyede kalır. En kötü durumda hat 35 + 25 saniye sürebilir; bu bir kuyruk veya yeniden deneme değildir, her aşama yine yalnızca bir kez çağrılır. Denetim bir modelin yaptığı kontroldür,
 doğruluk kanıtı değildir.
 
 Kayıtların ve çıktının biçimi iki aşamada da aynıdır:
@@ -729,8 +754,8 @@ aştı; bu güvenilirlik sorusu açık duruyor.
 
 | Anahtar | Varsayılan |
 |---|---|
-| `Model` | `deepseek-v4.1-flash` |
-| `BaseUrl` | `https://opencode.ai/zen/go/v1/` |
+| `Model` | boş — yalnız uyumluluk denetimi (resmî değer veya bilinen eski varsayılan → `deepseek-flash`; başka değer → AI yolu kapalı) |
+| `BaseUrl` | boş — yalnız uyumluluk denetimi (uç nokta sabit `https://api.deepseek.com/`; eski `https://opencode.ai/zen/go/v1/` eşlenir; başka değer → AI yolu kapalı) |
 | `MaxMessages` | `100` |
 | `MinMessages` | `5` |
 | `UserCooldownSeconds` | `30` |
@@ -741,20 +766,22 @@ aştı; bu güvenilirlik sorusu açık duruyor.
 | `MaxOutputTokens` | `1200` (Legacy isteği) |
 | `GenerationMode` | `Legacy` (`Legacy` \| `Grounded`) |
 | `GroundedMaxOutputTokens` | `2000` (Grounded'in iki isteğinin her biri için) |
-| `GroundedGeneratorModel` | `glm-5.3-flash` (yalnızca Grounded; `thinking` alanı gönderilmez) |
-| `GroundedGeneratorReasoningEffort` | `low` |
-| `GroundedReviewerModel` | `deepseek-v4.1-flash` (yalnızca Grounded; `thinking: disabled`) |
+| `GroundedGeneratorModel` | boş — yalnız uyumluluk denetimi (üretici her zaman `deepseek-flash`, thinking kapalı) |
+| `GroundedGeneratorReasoningEffort` | etkisiz (kabul edilir, gönderilmez) |
+| `GroundedReviewerModel` | boş — yalnız uyumluluk denetimi (denetçi her zaman `deepseek-flash`, thinking kapalı) |
 | `GroundedGeneratorTimeoutSeconds` | `35` (5–120; yalnızca Grounded üretici isteği) |
 | `GroundedReviewerTimeoutSeconds` | `25` (5–120; yalnızca Grounded denetçi isteği) |
 | `GroundedCanaryChannelIds` | boş (`Summary__GroundedCanaryChannelIds__0` …; birebir kanal/thread ID'leri, en fazla 20) |
-| `ReasoningEffort` | `low` |
-| `DisableThinking` | `true` |
-| `Temperature` | `0.3` |
-| `TopP` | `0.9` |
+| `ReasoningEffort` | etkisiz (kabul edilir, gönderilmez) |
+| `DisableThinking` | `true` (`false` yalnız Legacy isteğinde thinking'i açar) |
+| `Temperature` | etkisiz (kabul edilir, gönderilmez) |
+| `TopP` | etkisiz (kabul edilir, gönderilmez) |
 
-**API anahtarı** yalnızca **`OPENCODE_GO_API_KEY`** ortam değişkeninden (Railway Variables) okunur; geliştirmede aynı adlı
-user-secrets anahtarından da okunabilir. Anahtar kodda, appsettings'te veya logda bulunmaz ve redaktör tarafından maskelenir.
-Anahtar yoksa `/ozetle` "yapılandırılmamış" cevabı verir, `/bot status` "API anahtarı tanımlı değil" gösterir; diğer
+**API anahtarı** yalnızca yapılandırmadan, **`DEEPSEEK_API_KEY`** değişkeninden (Railway Variables, önek yok; ayrıca
+`TOROSQUAD_DEEPSEEK_API_KEY` veya Development user-secrets) okunur; Sor ile aynı tek anahtardır. `OPENCODE_GO_API_KEY` artık
+okunmaz (geride kalırsa yine maskelenir; canlı kontrolden sonra silinebilir). Anahtar kodda, appsettings'te veya logda bulunmaz
+ve redaktör tarafından maskelenir. Anahtar yoksa veya desteklenmeyen bir sağlayıcı ayarı varsa `/ozetle` "yapılandırılmamış"
+cevabı verir ve istek gönderilmez; `/bot status` "API anahtarı tanımlı değil" veya desteklenmeyen ayarın adını gösterir; diğer
 modüller bundan etkilenmez.
 
 ## Discord gereksinimleri
@@ -773,7 +800,7 @@ loglanmaz. Özetin kalıcı kopyası tutulmaz (gönderilen özet normal bir kana
 
 Log satırlarında yalnızca şunlar bulunur: izleme kodu, guild/kanal/çağıran ID'si, `message_count`,
 `truncated_message_count`, `dropped_message_count`, model, `input_tokens`, `output_tokens`, `reasoning_tokens`,
-`finish_reason`, `latency_ms`, `generation_mode`, sonuç ve hata kategorisi (HTTP durumu, sağlayıcı hata tipi, `RegionPolicy`).
+`finish_reason`, `latency_ms`, `generation_mode`, sonuç ve hata kategorisi (HTTP durumu, sağlayıcının kısa hata kodu).
 Grounded modunda ayrıca: `validation` (kategori), `source_count`, `reply_count`, `reply_unavailable_count`, `context_count`,
 `evidence_count` (kontrol edilen tüm adaylar), `spoiler_claim_count` (spoiler olarak yayımlanan maddeler),
 `candidate_point_count`, `candidate_spoiler_count`, `candidate_plan_count`, `shown_point_count`, `shown_plan_count`,
@@ -786,7 +813,7 @@ Grounded modunda ayrıca: `validation` (kategori), `source_count`, `reply_count`
 `total_ai_latency_ms`. Sağlayıcının döndürmediği bir sayı `unknown` yazılır (uydurma sıfır değil); denetçi çağrılmadıysa
 `not_called`. `failed_stage` (none \| generator \| reviewer) hattı hangi aşamanın bitirdiğini, çıkarım satırındaki `mode_source`
 (Legacy \| Global \| Canary) modun nereden geldiğini gösterir. `/bot status` genel modu, canary kanalı **sayısını** (ID'leri değil)
-ve iki Grounded modelini gösterir; son AI isteği başarısızsa kategorisini, HTTP durumunu, sağlayıcının kısa hata kodunu ve o
+ve tek modeli (`deepseek-flash`; Grounded üretici ve denetçi aynı modelle, ayrı görevlerle çalışır) gösterir; son AI isteği başarısızsa kategorisini, HTTP durumunu, sağlayıcının kısa hata kodunu ve o
 çalıştırmanın takip kodunu da (yalnızca bellekte; yeniden başlatma unutturur). Üyenin gördüğü takip kodu (`TS-XXXXXXXX`), logda
 `Summary [TS-XXXXXXXX] inference failed failure=… status=… provider_error=…` satırını bulur. Alıntılar, taslak, JSON içeriği,
 isimler ve ayrıştırma hatasının metni loglanmaz.
@@ -835,5 +862,10 @@ sonundaki karakterler, kod çitinin dili ve JSON ayrıştırıcısının hata me
 dosyaya kaydedilmez, loglanmaz; ham JSON ve yanıt loglanmaz; işlem bitince bellekte tutulmaz. Legacy hâlâ tek istektir; üretim
 Legacy modunda olduğu sürece bu ikinci gönderim gerçekleşmez.
 
-Transcript üçüncü taraf bir işleyiciye gider: OpenCode Go ve üst sağlayıcısı. DeepSeek V4.1 Flash için OpenCode workspace'inde
-**Global** bölgenin açık olması gerekir.
+Transcript üçüncü taraf bir işleyiciye gider: doğrudan **DeepSeek** (resmî API; işleme ve saklama DeepSeek'in kendi
+koşullarına tabidir). Özet **asla web araması yapmaz**; transcript internete veya bir arama motoruna gitmez. Yayımlanan özetin
+yapay zekâ ürünü olduğu ve hata içerebileceği başlığın altındaki satırla belirtilir (DeepSeek koşulları §8.1). Ayrıntı:
+[PRIVACY_AND_DATA.md](../PRIVACY_AND_DATA.md).
+
+*Geçmiş (eski sağlayıcı):* OpenCode Go döneminde transcript OpenCode Go'ya ve üst sağlayıcısına gidiyordu; DeepSeek V4.1 Flash
+için OpenCode workspace'inde **Global** bölgenin açık olması gerekiyordu.

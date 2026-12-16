@@ -101,17 +101,23 @@ global commands yet. See [docs/STATUS.md](docs/STATUS.md).
   Member commands (`cuzdan`, `gunluk`, `tahminlerim`, `liderlik`, `turnuva`) only in the commands channel.
 - **TSQ Özet** (separate module, off by default): `/ozetle` reads the latest 100 member messages of the channel or thread
   when it runs (REST; no message events, no cache, nothing stored), sends them as a normalized transcript to one AI model
-  (OpenCode Go, `deepseek-v4.1-flash`) in a single request, and posts a short Turkish summary publicly without pings. No
-  retry, no fallback model; refusals are private. Only members with at least one of the configured roles
+  (official DeepSeek API, `deepseek-flash`, thinking disabled, never web search) in a single request, and posts a short
+  Turkish summary publicly without pings, with an "AI-generated, may contain errors" notice under the title. No retry, no
+  fallback model; refusals are private. Only members with at least one of the configured roles
   (`Summary:AllowedRoleIds`) may use it; in a channel or thread that already has a TSQ summary, at least 100 new member
   messages are required, and successful summaries of the same channel or thread are at least 2 minutes apart.
 - **TSQ Sor** (separate module, off by default): `/sor soru:… [gizli] [yeni] [kisi]` answers any question with ONE request
-  to the same OpenCode Go key and endpoint as TSQ Özet (own explicit profile, `deepseek-v4.1-flash`, no retry, no second
-  model, no web access). It continues the asker's own recent conversation in the same channel/thread and visibility (8
-  pairs, 60 min idle, kept 24 h) and keeps up to 30 short notes members state about themselves, in explicit scopes
-  (private, this channel, shared by the member in `/hafizam`). Identity is (guild, user); scopes are applied in the
-  database queries; deletions and switches are version-checked before an answer is shown or saved; quotas are persistent
-  and race-free; `/privacy` covers it.
+  to the official DeepSeek API with the same `DEEPSEEK_API_KEY` as TSQ Özet (`deepseek-flash`, thinking disabled, no
+  retry, no second model). For questions that need current public information (rates, prices, scores, patches, news…) the
+  application — not the model — turns on automatic web research with DeepSeek's own search tool; that request carries only
+  the question (no history, names, ids or other notes), and only verified public HTTPS sources the search actually
+  returned are shown (at most 3, as a "🌐 Kaynaklar" field). Questions about members, links, secrets or memory never go to
+  the web. Every answer card carries an "AI-generated, may contain errors" footer. Default limits: 50 per member and 1000
+  per server per day, 5 s cooldown, at most 5 concurrent requests. It continues the asker's own recent conversation in the
+  same channel/thread and visibility (8 pairs, 60 min idle, kept 24 h) and keeps up to 30 short notes members state about
+  themselves, in explicit scopes (private, this channel, shared by the member in `/hafizam`). Identity is (guild, user);
+  scopes are applied in the database queries; deletions and switches are version-checked before an answer is shown or
+  saved; quotas are persistent and race-free; `/privacy` covers it.
 - **TSQ Haber — Aurora · HLTV** (separate module, off by default and `News:Mode=Off`): HLTV news about Aurora's main CS2
   team from the official HLTV RSS feed only — headline, link and publication time, once per article, to one configured
   channel; matching by team name and current players in the RSS headline/description (the full article is never read);
@@ -281,9 +287,9 @@ calls**. Test coverage by area: [docs/TESTING.md](docs/TESTING.md).
 | `ToroSquad.Modules.Agenda` | TSQ Ajanda (`/ajanda`, `/gundem`: local-day calendar, one pipeline over the Core `IAgendaSource` adapters of F1/esports/volleyball/LFG/predictions, LFG audience rule, paged card) |
 | `ToroSquad.Modules.Giveaway` | TSQ Çekiliş (`/giveaway`: form and duration parser, restart-safe draw worker, paged 🎉 reaction reading, unbiased winner draw, card sync, winner announcement via the outbox) |
 | `ToroSquad.Modules.Predictions` | TSQ Öngörü (`/ongoru`: form parser, fixed-odds integer coin math, atomic entries/settlement/refunds, tournaments, daily reward, leaderboards, card sync, lock worker) |
-| `ToroSquad.Ai` | Shared AI provider access (no TSQ dependency): chat request/answer contract, the one OpenCode Go transport, parsing and error classes |
-| `ToroSquad.Modules.Summary` | TSQ Özet (`/ozetle`: on-demand channel read, transcript normalization, one OpenCode Go request, deterministic clean-up and split, in-memory cooldowns) |
-| `ToroSquad.Modules.Sor` | TSQ Sor (`/sor`, `/hafizam`: one request per question, bounded conversations, scoped self-stated notes, version-checked finalization, persistent quotas, retention worker) |
+| `ToroSquad.Ai` | Shared AI provider access (no TSQ dependency): chat request/answer contract, the one official DeepSeek API transport (`DeepSeekChatClient`: fixed endpoint, one send per call, no retry, optional DeepSeek web search tool with citation evidence), parsing and error classes |
+| `ToroSquad.Modules.Summary` | TSQ Özet (`/ozetle`: on-demand channel read, transcript normalization, one DeepSeek request (never web search), deterministic clean-up and split, AI notice, in-memory cooldowns) |
+| `ToroSquad.Modules.Sor` | TSQ Sor (`/sor`, `/hafizam`: one request per question, app-decided automatic web research with verified sources, bounded conversations, scoped self-stated notes, version-checked finalization, persistent quotas, retention worker) |
 | `ToroSquad.Modules.Birthday` | TSQ Doğum Günü (day + month registrations, restart-safe daily reconciliation: one announcement, temporary role) |
 | `ToroSquad.Modules.Example` | Minimal example module (proves modules plug in without touching others) |
 | `ToroSquad.Bot` | Composition root, CLI, migrations |
