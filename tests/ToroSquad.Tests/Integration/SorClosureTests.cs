@@ -57,35 +57,25 @@ public sealed class SorClosureTests
         (await NotesAsync(kit, A)).Should().ContainSingle().Which.Text.Should().Be("Ayrıntılı cevap istiyor.");
     }
 
-    // ------------------------------------------------------------------ x-opencode-session
+    // ------------------------------------------------------------------ conversation continuity without any session header
 
     [Fact]
-    public async Task The_session_id_is_stable_per_conversation_also_after_a_restart_and_differs_everywhere_else()
+    public async Task A_conversation_continues_after_a_restart_from_the_database_alone()
     {
         await using var kit = await SorKit.CreateAsync();
         await kit.AskAsync(SorKit.User(A), "Bir?");
         await kit.AskAsync(SorKit.User(A), "İki?");
-        var first = kit.Ai.Requests[0].SessionId;
-        first.Should().NotBeNull().And.MatchRegex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
-        OpenCodeGo.IsValidSessionId(first).Should().BeTrue();
-        kit.Ai.Requests[1].SessionId.Should().Be(first, "the same conversation");
-        // The header is exactly SorSession.For(stored row id, stored random stamp); that helper takes no member or guild id.
-        // (The former substring check against the short test ids failed by chance whenever the hex digits contained "101".)
-        var conversation = await kit.InScopeAsync(sp => sp.GetRequiredService<ToroDbContext>().Set<SorConversationEntity>().AsNoTracking()
-            .SingleAsync(c => c.OwnerUserId == A && c.GuildId == SorKit.Guild.Value));
-        first.Should().Be(SorSession.For(conversation.Id, conversation.Stamp));
+        typeof(AiChatRequest).GetProperties().Select(p => p.Name).Should().NotContain(n => n.Contains("Session", StringComparison.Ordinal),
+            "the official API needs no session header; the conversation lives in TSQ's own database");
 
         await using (var restarted = await SorKit.CreateAsync(directory: kit.Host.Directory))
         {
             await restarted.AskAsync(SorKit.User(A), "Üç?");
-            restarted.Ai.Requests.Single().SessionId.Should().Be(first, "the conversation continues after a restart");
+            restarted.Ai.LastSeen.Should().Contain("Bir?").And.Contain("İki?", "the earlier turns of the same conversation are sent again after a restart");
         }
 
         await kit.AskAsync(SorKit.User(B), "Başka üye?", name: "Mert");
-        await kit.AskAsync(kit.Ask(SorKit.User(A), "Gizli?", isPrivate: true));
-        await kit.AskAsync(kit.Ask(SorKit.User(A, SorKit.OtherGuild), "Başka sunucu?"));
-        await kit.AskAsync(SorKit.User(A), "Yeni?", isNew: true);
-        kit.Ai.Requests.Skip(2).Select(r => r.SessionId).Should().OnlyHaveUniqueItems().And.NotContain(first);
+        kit.Ai.LastSeen.Should().NotContain("Bir?", "another member's conversation is separate");
     }
 
     // ------------------------------------------------------------------ derived context after B changes a shared note
@@ -200,37 +190,46 @@ public sealed class SorClosureTests
     // ------------------------------------------------------------------ concurrency scope and start-up
 
     [Fact]
-    public async Task Sors_single_slot_is_its_own_while_a_sor_call_waits_tsq_ozet_still_runs_within_its_own_limits()
+    public async Task Five_sor_calls_run_at_once_the_sixth_is_refused_without_a_request_or_quota_and_tsq_ozet_still_runs()
     {
         var handler = new OkHandler();
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = 0;
+        var allStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var kit = await SorKit.CreateAsync(
-            new() { [OpenCodeGo.ApiKeyVariable] = "test-key-not-a-real-secret-0123456789" },
-            replace: s => s.AddHttpClient(OpenCodeSummaryAiClient.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => handler));
-        kit.Ai.Answer("Bekledim.");
-        kit.Ai.During = async () =>
+            new() { [DeepSeek.ApiKeyVariable] = "test-key-not-a-real-secret-0123456789" },
+            replace: s => s.AddHttpClient(DeepSeekSummaryAiClient.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => handler));
+        kit.Ai.Hold = async () =>
         {
-            started.SetResult();
+            if (Interlocked.Increment(ref started) == 5)
+                allStarted.SetResult();
             await release.Task;
         };
 
-        var running = kit.AskAsync(SorKit.User(A), "Uzun sürecek soru?");
-        await started.Task;
+        var members = new ulong[] { 501, 502, 503, 504, 505 };
+        var running = members.Select(m => Task.Run(() => kit.AskAsync(SorKit.User(m), "Uzun sürecek soru " + m + "?", name: "Üye" + m))).ToList();
+        await allStarted.Task;
+        kit.Ai.MaxInFlight.Should().Be(5);
 
-        var busy = await kit.AskAsync(kit.Ask(SorKit.User(B), "Ben de sorayım?", channel: SorKit.OtherChannel, name: "Mert"));
-        busy.Refusals.Should().ContainSingle().Which.Should().Contain("başka bir soruyu cevaplıyor", "Sor's own limit is 1");
+        var busy = await kit.AskAsync(kit.Ask(SorKit.User(506), "Ben de sorayım?", channel: SorKit.OtherChannel, name: "Mert"));
+        busy.Refusals.Should().ContainSingle().Which.Should().Contain("şu anda yoğun", "Sor's own limit is 5");
+        busy.Deferred.Should().BeEmpty();
+        kit.Ai.Requests.Should().HaveCount(5, "the sixth made no request");
+        (await RequestsAsync(kit, 506)).Should().BeEmpty("a refusal before admission uses no quota");
 
         var summary = kit.Host.Services.GetRequiredService<ISummaryAiClient>();
         (await summary.SummarizeAsync(SummaryPrompt.Build("Mert: selam\nAyşe: naber"), CancellationToken.None)).Succeeded.Should().BeTrue(
-            "TSQ Özet shares the transport, not Sor's limiter");
+            "TSQ Özet shares the key and transport, not Sor's limiter");
         var (admission, ticket, _) = kit.Host.Services.GetRequiredService<SummaryThrottle>().TryEnter(7, 8);
         admission.Should().Be(SummaryAdmission.Admitted);
         ticket!.Dispose();
         handler.Calls.Should().Be(1);
 
         release.SetResult();
-        (await running).Delivered.Should().ContainSingle();
+        foreach (var task in running)
+            (await task).Delivered.Should().ContainSingle();
+        kit.Ai.Hold = null;
+        (await kit.AskAsync(SorKit.User(506), "Şimdi?", name: "Mert")).Delivered.Should().ContainSingle("the slots are free again");
     }
 
     [Fact]

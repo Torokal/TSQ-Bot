@@ -30,12 +30,13 @@ public static class InfrastructureServiceCollectionExtensions
         "Live:Twitch:ClientSecret",
         "Live:Kick:ClientId",
         "Live:Kick:ClientSecret",
-        "OPENCODE_GO_API_KEY",
+        "DEEPSEEK_API_KEY",
+        "OPENCODE_GO_API_KEY", // retired provider: still masked if an old variable is left behind
         "Predictions:Automation:TheOddsApi:ApiKey",
     ];
 
     /// <summary>Secrets read from plain (unprefixed) environment variables rather than configuration (redacted the same way).</summary>
-    public static readonly IReadOnlyList<string> SecretEnvironmentVariables = ["OPENCODE_GO_API_KEY"];
+    public static readonly IReadOnlyList<string> SecretEnvironmentVariables = ["DEEPSEEK_API_KEY", "OPENCODE_GO_API_KEY"];
 
     public static IServiceCollection AddToroInfrastructure(this IServiceCollection services, IConfiguration configuration, string contentRoot)
     {

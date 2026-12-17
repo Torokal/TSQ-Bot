@@ -7,9 +7,15 @@ using ToroSquad.Modules.Sor.Persistence;
 
 namespace ToroSquad.Modules.Sor.Application;
 
-/// <summary>A guild's effective /sor settings: who may ask where, and the limits.</summary>
-public sealed record SorGuildSettings(IReadOnlyList<ulong> AllowedChannels, IReadOnlyList<ulong> AllowedRoles, SorLimits Limits)
+/// <summary>
+/// A guild's effective /sor settings: who may ask where, and the limits. <paramref name="Overridden"/> names the limits the
+/// guild set itself (/tsq-admin); every other limit is the configured default.
+/// </summary>
+public sealed record SorGuildSettings(IReadOnlyList<ulong> AllowedChannels, IReadOnlyList<ulong> AllowedRoles, SorLimits Limits,
+    IReadOnlyCollection<string>? Overridden = null)
 {
+    public bool IsOverridden(string limit) => Overridden?.Contains(limit) == true;
+
     /// <summary>
     /// Access in this channel (a thread follows its parent channel's listing) for a member with these roles. Empty lists mean
     /// no restriction (normal members may use /sor once the module is enabled).
@@ -55,8 +61,23 @@ public sealed class SorSettingsReader(ToroDbContext db, IOptions<SorOptions> opt
             row.MaxContextTurns ?? d.MaxContextTurns,
             row.IdleMinutes ?? d.IdleMinutes,
             Math.Min(row.HistoryHours ?? d.HistoryHours, options.HistoryRetentionHours));
-        // A stored combination that is no longer valid (e.g. the defaults changed) falls back to the defaults, never to "unlimited".
+        var overridden = new List<string>();
+        if (row.UserCooldownSeconds is not null)
+            overridden.Add(nameof(SorLimits.UserCooldownSeconds));
+        if (row.UserDailyLimit is not null)
+            overridden.Add(nameof(SorLimits.UserDailyLimit));
+        if (row.GuildDailyLimit is not null)
+            overridden.Add(nameof(SorLimits.GuildDailyLimit));
+        if (row.MaxContextTurns is not null)
+            overridden.Add(nameof(SorLimits.MaxContextTurns));
+        if (row.IdleMinutes is not null)
+            overridden.Add(nameof(SorLimits.IdleMinutes));
+        if (row.HistoryHours is not null)
+            overridden.Add(nameof(SorLimits.HistoryHours));
+
+        // A stored combination that is no longer valid together with new defaults (e.g. a guild limit of 40 kept from
+        // before, with the new member default of 50) is NARROWED, never widened: no value grows past what was stored.
         return new SorGuildSettings(SorGuildSettings.ParseIds(row.AllowedChannelIds), SorGuildSettings.ParseIds(row.AllowedRoleIds),
-            limits.Problems().Count == 0 ? limits : d);
+            limits.Clamped(), overridden);
     }
 }

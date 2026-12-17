@@ -3,6 +3,7 @@ using Discord;
 using Discord.Interactions;
 using ToroSquad.Discord.Interactions;
 using ToroSquad.Modules.Sor.Application;
+using ToroSquad.Modules.Sor.Domain;
 
 namespace ToroSquad.Modules.Sor.Commands;
 
@@ -65,8 +66,15 @@ public static class SorUi
         }
 
         builder.WithDescription(text);
+        if (part == reply.Parts.Count - 1 && reply.Sources is { Count: > 0 } sources)
+            builder.AddField(Cut("🌐 " + (reply.SourcesTitle ?? "Kaynaklar"), 256), Cut(SorCitations.SourceLines(sources), 1024));
         if (part == 0)
-            builder.WithFooter(Cut("❓ " + reply.QuestionExcerpt + (extraFooter is null ? "" : " · " + extraFooter), 2048));
+        {
+            var footer = "❓ " + reply.QuestionExcerpt + (extraFooter is null ? "" : " · " + extraFooter);
+            if (reply.Disclosure is { } disclosure)
+                footer += "\n🤖 " + disclosure;
+            builder.WithFooter(Cut(footer, 2048));
+        }
 
         return builder.Build();
     }

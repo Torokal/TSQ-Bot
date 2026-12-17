@@ -277,8 +277,10 @@ View Channel, Read Message History. Ayrıntı: [summary/TSQ_SUMMARY.md](summary/
 | `/hafizam` | Kendi notlarını gör, ekle, düzelt, sil, önizleyerek paylaş / geri al, hafızayı aç/kapat, sohbetlerini ve hafızanı sil (özel) |
 
 Cevap düğmeleri: **Devam et** ve **Yeni sohbet** yalnız konuşmanın sahibine form açar; **Hafızam** her zaman tıklayanın
-kendi hafızasını açar. Retler (kanal/rol, bekleme 10 sn, üye 30/gün, sunucu 300/gün, Sor çağrıları toplamı eşzamanlı 1, 429 bekleme) AI
-isteğinden önce ve yalnız kullanana görünür. Hiçbir gönderim ping atmaz. Kanalda bot izni gerekmez (cevaplar etkileşim
+kendi hafızasını açar. Retler (kanal/rol, varsayılan bekleme 5 sn, üye 50/gün, sunucu 1000/gün, tüm sunuculardaki Sor
+çağrıları toplamı eşzamanlı 5, 429 bekleme) AI isteğinden önce ve yalnız kullanana görünür. Güncel bilgi gereken sorularda
+uygulama otomatik web araştırması açar (yalnız sorunun konusu; kaynaklar kartta "🌐 Kaynaklar"); her kartta yapay zekâ
+uyarısı vardır ([sor/TSQ_SOR.md](sor/TSQ_SOR.md)). Hiçbir gönderim ping atmaz. Kanalda bot izni gerekmez (cevaplar etkileşim
 yanıtıdır).
 
 Yönetim: `/tsq-admin modul:sor islem:status|limits|context|allow-channel|remove-channel|allow-role|remove-role|usage|doctor`

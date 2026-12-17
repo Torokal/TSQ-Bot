@@ -24,7 +24,7 @@ using Assembly = System.Reflection.Assembly;
 namespace ToroSquad.Tests.Architecture;
 
 /// <summary>
-/// TSQ Sor's boundaries (the shared AI layer has its own tests in OpenCodeGoTransportTests): Sor
+/// TSQ Sor's boundaries (the shared AI layer has its own tests in DeepSeekTransportTests): Sor
 /// never references TSQ Özet (or any other module); only Sor's Commands use the Discord SDK; one generation per question
 /// in the service; logs carry no text; replies never ping; the module is off by default and gated; its commands, admin
 /// operations, localization, privacy contributor and tables are registered.
@@ -178,8 +178,11 @@ public sealed partial class SorArchitectureTests
         module.ValidateConfiguration(new ConfigurationBuilder().Build()).Should().BeEmpty();
         new SorModule().ValidateConfiguration(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["Sor:Model"] = "a b",
-            [OpenCodeGo.ApiKeyVariable] = "sk-should-never-appear-0123456789",
+            ["Sor:MaxOutputTokens"] = "5",
+            ["Sor:Model"] = "a b", // the provider target never stops the bot: it closes Sor's AI path instead
+            ["Sor:BaseUrl"] = "https://proxy.example/",
+            ["Sor:Temperature"] = "9",
+            [DeepSeek.ApiKeyVariable] = "sk-should-never-appear-0123456789",
         }).Build()).Should().ContainSingle().Which.Should().NotContain("sk-should-never-appear");
     }
 
@@ -189,14 +192,16 @@ public sealed partial class SorArchitectureTests
         await using var host = await TestHost.CreateAsync();
         await host.InScopeAsync(async sp =>
         {
-            sp.GetRequiredKeyedService<IAiChatClient>(SorModule.ModuleIdValue).Should().BeOfType<OpenCodeGoChatClient>();
-            sp.GetServices<OpenCodeGoApiKey>().Should().ContainSingle("one key for every OpenCode Go feature");
+            sp.GetRequiredKeyedService<IAiChatClient>(SorModule.ModuleIdValue).Should().BeOfType<DeepSeekChatClient>();
+            sp.GetServices<DeepSeekApiKey>().Should().ContainSingle("one key for every DeepSeek feature");
             sp.GetRequiredService<SorService>().Should().NotBeNull();
             sp.GetServices<IUserDataContributor>().Should().ContainSingle(c => c.Module == SorModule.ModuleIdTyped);
             sp.GetServices<IModuleHealthCheck>().Should().ContainSingle(h => h.Module == SorModule.ModuleIdTyped);
             var client = sp.GetRequiredService<IHttpClientFactory>().CreateClient(SorModule.HttpClientName);
-            client.BaseAddress.Should().Be(new Uri(OpenCodeGo.DefaultBaseUrl));
+            client.BaseAddress.Should().BeNull("every request carries the fixed official URI");
+            client.Timeout.Should().BeGreaterThanOrEqualTo(TimeSpan.FromSeconds(50), "the backstop never cuts the 45 s web request short");
             client.DefaultRequestHeaders.UserAgent.ToString().Should().Contain("SorModule");
+            sp.GetRequiredService<SorProvider>().Supported.Should().BeTrue();
             var modules = sp.GetRequiredService<ModuleManagementService>();
             (await modules.ListAsync(SorKit.Guild, CancellationToken.None)).Single(m => m.Descriptor.Id == SorModule.ModuleIdTyped).Enabled.Should().BeFalse();
         });
@@ -232,7 +237,10 @@ public sealed partial class SorArchitectureTests
             Regex.Matches(tr[key], @"\{\d+\}").Select(m => m.Value).Order(StringComparer.Ordinal).Should()
                 .Equal(Regex.Matches(en[key], @"\{\d+\}").Select(m => m.Value).Order(StringComparer.Ordinal), key);
         tr.Values.Concat(en.Values).Should().NotContain(v => v.Contains("ToroSquad", StringComparison.OrdinalIgnoreCase));
-        tr["sor.first_use"].Should().Be("Sor, bu sunucuda yaptığın sohbetleri kısa süre tutar ve uygun tercihlerini hatırlayabilir. Hafızam bölümünden görebilir, kapatabilir veya silebilirsin.");
+        tr["sor.first_use"].Should().StartWith("Sor, bu sunucuda yaptığın sohbetleri kısa süre tutar ve uygun tercihlerini hatırlayabilir. Hafızam bölümünden görebilir, kapatabilir veya silebilirsin.")
+            .And.Contain("adın, notların ve sohbet geçmişin aramaya gönderilmez");
+        tr["sor.ai_disclosure"].Should().Be("Yapay zekâ tarafından oluşturuldu; hata içerebilir.");
+        tr["sor.web.unverified"].Should().Be("Güncel bilgiyi şu an doğrulayamadım.");
 
         foreach (Match m in KeyLiteral().Matches(Code("ToroSquad.Modules.Sor")))
             tr.Should().ContainKey(m.Groups[1].Value);

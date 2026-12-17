@@ -65,7 +65,11 @@ public sealed record SorContext(
 /// <summary>What an answer delivery looks like to the Discord layer.</summary>
 /// <param name="Parts">The answer split for Discord (1–3 parts, same visibility).</param>
 /// <param name="Notice">A short line above the answer (e.g. the previous topic had ended), or null.</param>
-public sealed record SorReply(IReadOnlyList<string> Parts, string QuestionExcerpt, long ConversationId, ulong OwnerUserId, bool IsPrivate, string? Notice);
+/// <param name="Sources">Verified web sources (numbered ¹²³ in the text), shown under the last part; empty without web.</param>
+/// <param name="Disclosure">The AI-generated notice of the card footer.</param>
+/// <param name="SourcesTitle">The heading of the source list.</param>
+public sealed record SorReply(IReadOnlyList<string> Parts, string QuestionExcerpt, long ConversationId, ulong OwnerUserId, bool IsPrivate, string? Notice,
+    IReadOnlyList<SorSource>? Sources = null, string? Disclosure = null, string? SourcesTitle = null);
 
 public enum SorDelivery
 {

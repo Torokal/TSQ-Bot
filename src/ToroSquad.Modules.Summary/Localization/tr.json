@@ -30,12 +30,16 @@
   "summary.health.ai_failed": "Son özet isteği başarısız ({0}; HTTP {1}; sağlayıcı kodu {2}; takip kodu {3}): {4}",
   "summary.health.discord_failed": "Son özet isteğinde Discord okuma/gönderme hatası: {0}",
   "summary.health.generation_component": "Özet üretimi",
-  "summary.health.generation": "Genel mod: {0}; Grounded canary kanalı: {1}; Grounded üretici: {2}, denetçi: {3}",
+  "summary.health.generation": "Genel mod: {0}; Grounded canary kanalı: {1}; model: {2} (Grounded üretici ve denetçi aynı modelle, ayrı görevlerle çalışır)",
   "summary.role_required": "Bu komutu kullanmak için şu rollerden en az birine sahip olmalısın: {0}. Bu rollerden yalnızca biri yeterli.",
   "summary.role_fallback": "Rol {0}",
   "summary.not_enough_new": "Son özetten beri **{0}** yeni mesaj var. Tekrar özetlemek için **{1}** mesaj daha gerekiyor.",
   "summary.history_unknown": "Önceki özet kontrol edilemedi. Biraz sonra tekrar dene.",
   "summary.duration.seconds": "{0} sn",
   "summary.duration.minutes": "{0} dk",
-  "summary.duration.minutes_seconds": "{0} dk {1} sn"
+  "summary.duration.minutes_seconds": "{0} dk {1} sn",
+  "summary.ai_disclosure": "Yapay zekâ tarafından oluşturuldu; hata içerebilir.",
+  "summary.provider_balance": "Özet servisi şu anda kullanılamıyor (sağlayıcı hesabının bakiyesi yetersiz: HTTP 402). Bu bir anahtar hatası değil; sunucu yöneticisine takip koduyla bildirin.",
+  "summary.content_refused": "Bu mesajlar sağlayıcının içerik denetiminden geçmediği için özet oluşturulamadı.",
+  "summary.health.provider_unsupported": "Desteklenmeyen sağlayıcı ayarı ({0}); /ozetle'nin yapay zekâ yolu kapalı. Ayarı kaldırın veya resmî değere düzeltin."
 }

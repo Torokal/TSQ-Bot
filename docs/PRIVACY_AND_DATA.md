@@ -10,16 +10,38 @@ kimlikler ve sonuç) ([quote/TSQ_QUOTE.md](quote/TSQ_QUOTE.md)).
 
 İkinci istisna TSQ Özet'tir: `/ozetle` çalıştırıldığı anda o kanalın (thread'de yalnızca thread'in) son üye mesajlarını REST
 ile okur. Görünen adları ve okunur hale getirilmiş metni ("Ad: mesaj"; ID yok, bağlantılar yalnızca alan adı, ekler
-indirilmeden yer tutucu) **tek bir istekle üçüncü taraf AI işleyicisine**, yani OpenCode Go'ya ve onun üst sağlayıcısına
-(DeepSeek, Global bölge) gönderir. Gelen özet kanala normal mesaj olarak yazılır. Mesajlar, transcript, prompt ve cevap
-yalnızca o isteğin belleğinde yaşar; veritabanına, dosyaya, önbelleğe ve loglara yazılmaz. Loglarda yalnızca kimlikler,
-sayılar, token kullanımı, süre ve sonuç bulunur ([summary/TSQ_SUMMARY.md](summary/TSQ_SUMMARY.md)).
+indirilmeden yer tutucu) **tek bir istekle üçüncü taraf AI işleyicisine**, yani doğrudan **DeepSeek**'e (resmî API,
+`api.deepseek.com`) gönderir (Grounded modunda en fazla iki istek). Özet **asla web araması yapmaz**. Gelen özet kanala
+normal mesaj olarak, başlığın altında "Yapay zekâ tarafından oluşturuldu; hata içerebilir." satırıyla yazılır. Mesajlar,
+transcript, prompt ve cevap bizim tarafımızda yalnızca o isteğin belleğinde yaşar; veritabanına, dosyaya, önbelleğe ve
+loglara yazılmaz. Loglarda yalnızca kimlikler, sayılar, token kullanımı, süre ve sonuç bulunur
+([summary/TSQ_SUMMARY.md](summary/TSQ_SUMMARY.md)).
 
 Üçüncü durum TSQ Sor'dur: `/sor` sorusunu, o üyenin aynı kanal/thread ve görünürlükteki son (en fazla 8) soru-cevabını,
 izin verilen kısa notlarını, görünen adını ve — `kisi`/etiketle sorulan üye için — o üyenin **açıkça paylaştığı** notları
-**tek bir istekle** aynı üçüncü taraf AI işleyicisine (OpenCode Go ve üst sağlayıcısı) gönderir. Discord ID'si gönderilmez.
+**tek bir istekle** aynı üçüncü taraf AI işleyicisine (doğrudan DeepSeek, resmî API) gönderir. Discord ID'si gönderilmez.
 Sor kendi sınırlı verisini **saklar** (aşağıda); Özet'in saklamama sözleşmesi değişmez ve Özet çıktıları, kanal
 geçmişleri veya diğer modüllerin kayıtları Sor hafızasına kaynak olmaz ([sor/TSQ_SOR.md](sor/TSQ_SOR.md)).
+
+**DeepSeek'in işlemesi.** Sor ve Özet metni DeepSeek'e resmî API üzerinden gider; DeepSeek bu veriyi kendi kullanım
+koşulları ve gizlilik politikasına göre işler ve saklar (bot bunu denetleyemez; veritabanımızdan silmek DeepSeek'teki
+kopyaları silmez). Her istekte DeepSeek'in içerik denetimi açıktır. Bu bölüm DeepSeek koşullarının §3.3 maddesi gereği son
+kullanıcıyı kişisel verilerin işlenmesi hakkında bilgilendirir.
+
+**Sor'un otomatik web araştırması.** Güncel/herkese açık bilgi gereken sorularda (kur, fiyat, skor, yama/sürüm, haber…)
+hangi soruda web'e çıkılacağına model değil uygulama karar verir; arama **DeepSeek'in kendi arama aracıyla, DeepSeek
+içinde** yapılır (bot başka bir arama servisine bağlanmaz, sayfa indirmez). Web isteği yalnızca bugünün tarihini, soruyu
+(etiketler etkisizleştirilmiş), gerekirse bir önceki web sorusunu, cevap uzunluğuna dair sabit bir cümleyi ve birinci tekil
+bir build sorusunda üyenin kendi oyun notlarından **yalnızca çıkarılan oyun/build adlarını** (ör. "Path of Exile 2,
+Permafrost Tactician"; notun kendisi, ad, alışkanlık veya arkadaş bilgisi değil) taşır. **Asla gönderilmez**: ham not, sohbet
+geçmişi, görünen adlar, Discord ID'leri, diğer notlar, başka bir üye. Bir üye hakkındaki (`kisi`/etiketli), link, gizli bilgi
+(şifre, token, IBAN…), iletişim bilgisi (e-posta, telefon, adres), özel konuşma/DM/profil, hafıza veya kişisel soru içeren
+sorulara web aracı hiç sunulmaz. Aracın sunulduğu soruda da arama yapıp yapmamaya DeepSeek karar verir. Gösterilen kaynaklar yalnızca aramanın
+gerçekten döndürdüğü, herkese açık HTTPS adresleridir; sohbet geçmişine ve kayda kaynaksız temiz cevap yazılır. İlk
+kullanımda üyeye yalnızca sorunun genel konusunun web'de arandığı söylenir.
+
+**Yapay zekâ çıktısı bildirimi.** Her `/sor` kartında "🤖 Yapay zekâ tarafından oluşturuldu; hata içerebilir.", her özette
+başlığın altında aynı uyarı bulunur (DeepSeek koşulları §8.1).
 
 TSQ Profil Görseli (`/pfp`, `/banner`) istenen üyenin profilini komut anında Discord REST ile okur (Get Guild ve Get Guild
 Member; genel banner için Get User) ve görseli Discord CDN bağlantısıyla gösterir. Görsel indirilmez, işlenmez; profil, URL veya
@@ -107,7 +129,8 @@ hakkındaki en fazla 30 kısa not, kapsamı ve asgari kaynak kimlikleri; üye si
 yenilenmesin diye kalır. `/privacy delete` üyenin bu sunucudaki tüm Sor kayıtlarını (istek kayıtları dahil) siler ve
 üyenin paylaşılmış notunu kullanmış diğer konuşmaları geçersizleştirir; `/hafizam`'daki "Sohbetlerimi ve hafızamı sil"
 ise içerikleri siler ama günlük kullanım kayıtlarını (yalnız sayı) bırakır. Veritabanından silmek, Discord'a gönderilmiş
-cevapları ve sağlayıcıdaki/yedeklerdeki kopyaları silmez. Loglarda soru, cevap, not veya isim yoktur.
+cevapları ve sağlayıcıdaki (DeepSeek)/yedeklerdeki kopyaları silmez. Loglarda soru, cevap, not, isim, arama sorgusu veya
+URL yoktur.
 
 TSQ Haber kişisel veri tutmaz: `news_guild_config` (sunucu, kanal, duraklatma, zamanlar — kullanıcı ID'si yok), `news_article`
 (HLTV haber kimliği, bağlantı, başlık — başlık 30 gün sonra silinir —, yayın zamanı, eşleşme nedeni; açıklama, makale metni

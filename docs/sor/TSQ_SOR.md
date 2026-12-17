@@ -27,7 +27,9 @@ subcommands or subcommand groups will make your base command unusable", discord-
 yüzden `/sor soru:…` düz kalır ve hafıza ekranı ayrı `/hafizam` komutudur (adı mevcut komutlarla çakışmıyor).
 
 Cevap kartı: küçük "TSQ Sor" başlığı, cevap ve sorunun kısa bir alıntısı (uzun soru tekrar basılmaz; model adı, token,
-durum kodu, hafıza JSON'u gösterilmez). Altında üç düğme vardır:
+durum kodu, hafıza JSON'u gösterilmez). Her kartın altbilgisinde "🤖 Yapay zekâ tarafından oluşturuldu; hata içerebilir."
+satırı vardır (kart sonradan düzenlenince de korunur). Web araştırmalı cevaplarda doğrulanmış kaynaklar son parçanın altında
+"🌐 Kaynaklar" alanında gösterilir (bkz. [Otomatik web araştırması](#otomatik-web-araştırması)). Altında üç düğme vardır:
 
 - **Devam et**: takip sorusu için form. Yalnız konuşmanın sahibi açabilir; başkasına "kendi /sor sorunu başlat" denir.
 - **Yeni sohbet**: yeni soru formu. Eski konu ancak geçerli bir soru gönderildiğinde kapanır; formu kapatmak hiçbir şeyi
@@ -40,15 +42,18 @@ baştan doğrulanır (sahip, sunucu, kanal, görünürlük, modül kapısı).
 
 ## Akış (tek üretim isteği)
 
-1. AI isteğinden **önce** ve yalnız kullanana görünür retler: boş/çok uzun soru, anahtar yok, kanal/rol sınırı, bekleme
-   süresi, üye/sunucu günlük sınırı, aynı sohbette süren üretim, eşzamanlılık dolu, sağlayıcının istediği bekleme (429).
+1. AI isteğinden **önce** ve yalnız kullanana görünür retler: boş/çok uzun soru, anahtar yok veya desteklenmeyen sağlayıcı
+   ayarı, kanal/rol sınırı, bekleme süresi, üye/sunucu günlük sınırı, aynı sohbette süren üretim, eşzamanlılık dolu (istek
+   ve kota harcanmaz), sağlayıcının istediği bekleme (429).
 2. Discord'un 3 saniyesi içinde **son görünürlükle** defer (gizli → ephemeral). Görünürlük sonradan değişmez; gizli cevabı
    kanala çeviren bir yol yoktur. Etkileşim token'ı 15 dakika geçerlidir; Sor'un sohbet süreleri bundan bağımsızdır.
 3. Kabul + kota rezervasyonu tek `BEGIN IMMEDIATE` işleminde: interaction ID benzersizdir (aynı olay ikinci üretim, çift
    kota veya çift kayıt üretmez), son günlük hakka gelen iki istekten yalnız biri geçer.
 4. Bağlam seçimi (sahiplik ve kapsam **sorguda** uygulanır; yetkisiz bilgi modele hiç verilmez) ve sürümlerin kaydı.
-5. **Tek** `chat/completions` isteği. Hafıza çıkarma, sohbet özeti, reviewer, JSON tamiri, otomatik yeniden deneme veya
-   yedek model yoktur. 429/zaman aşımı/5xx yeni istek veya model değişikliği başlatmaz.
+5. **Tek** `chat/completions` isteği (resmî DeepSeek API'si). Uygulama soruya göre web araştırmasının gerekip gerekmediğine
+   karar verir; gerekiyorsa aynı tek istek DeepSeek'in kendi arama aracıyla gider (ikinci model çağrısı yok). Hafıza
+   çıkarma, sohbet özeti, reviewer, JSON tamiri, otomatik yeniden deneme veya yedek model yoktur. 429/zaman aşımı/5xx yeni
+   istek veya model değişikliği başlatmaz.
 6. Cevap ayrıştırılır, bekleyen sonuç olarak saklanır.
 7. Teslimden önce sürüm kontrolü: soranın ve sorulan üyenin hafıza damgası/anahtarı, kullanılan her not, konuşma, modül
    kapısı ve kanal/rol erişimi. Arada silme, kapatma, paylaşımı geri alma olduysa cevap **gösterilmez** ("bayat").
@@ -62,7 +67,7 @@ baştan doğrulanır (sahip, sunucu, kanal, görünürlük, modül kapısı).
 
 ## Cevap sözleşmesi
 
-Sağlayıcının JSON/şema modu bu ağ geçidi için doğrulanmadığından `response_format` gönderilmez. Model önce yalnız
+`response_format` (JSON/şema modu) gönderilmez. Model önce yalnız
 cevabı düz metin yazar; üye son mesajında kendisi hakkında kalıcı bir şey söylediyse ardından `<<<HAFIZA>>>` ve tek
 satırlık `{"memory":[{"op":"add|update|forget","kind":"…","text":"…","evidence":"…","target":"…"}]}` gelir. Çıktı bütçesi
 (1.200 token) cevap ve önerileri birlikte kapsar. Gramer (`SorAnswerFormat`):
@@ -182,10 +187,13 @@ Model çağrısı hiçbir veritabanı işleminin içinde beklemez.
 
 | Ayar | Değer | Nerede değişir |
 |---|---:|---|
-| Üye bekleme süresi | 10 sn | `Sor:UserCooldownSeconds`, sunucu bazında `/tsq-admin … islem:limits` |
-| Üye başına günlük üretim | 30 | `Sor:UserDailyLimit`, `limits` (1–500) |
-| Sunucu başına günlük üretim | 300 | `Sor:GuildDailyLimit`, `limits` (1–5000) |
-| Eşzamanlı üretim (Sor çağrılarının toplamı; Özet ayrı) | 1 | `Sor:MaxConcurrentRequests` |
+| Üye bekleme süresi | 5 sn | `Sor:UserCooldownSeconds`, sunucu bazında `/tsq-admin … islem:limits` (0–3600) |
+| Üye başına günlük üretim | 50 | `Sor:UserDailyLimit`, `limits` (1–500) |
+| Sunucu başına günlük üretim | 1000 | `Sor:GuildDailyLimit`, `limits` (1–5000) |
+| Eşzamanlı üretim (tüm sunuculardaki Sor çağrılarının toplamı; Özet ayrı) | 5 | `Sor:MaxConcurrentRequests` |
+| Normal istek zaman aşımı (web'siz) | 25 sn | `Sor:RequestTimeoutSeconds` |
+| Web araştırmalı istek zaman aşımı | 45 sn | `Sor:WebRequestTimeoutSeconds` |
+| Otomatik web araştırması | açık | `Sor:WebSearchEnabled` (Railway: `TOROSQUAD_Sor__WebSearchEnabled`) |
 | Soru uzunluğu | 4.000 karakter | `Sor:MaxQuestionLength` |
 | Girdi bütçesi | ~6.000 token | `Sor:MaxInputTokens` |
 | Çıktı bütçesi | 1.200 token | `Sor:MaxOutputTokens` |
@@ -195,33 +203,151 @@ Model çağrısı hiçbir veritabanı işleminin içinde beklemez.
 | Sohbet saklama | 24 saat | `Sor:HistoryRetentionHours`, `context` (yalnız kısaltılabilir) |
 | Üye başına not / not uzunluğu | 30 / 240 | `Sor:MaxMemoryItems`, `Sor:MaxMemoryItemLength` |
 
-Gün sınırı sunucunun `/setup` saat dilimine göredir (varsayılan Europe/Istanbul). Kota ve bekleme kalıcıdır (restart'ta
-sıfırlanmaz) ve yarışsız rezerve edilir. Kabul edilen her istek kotadan düşer (sağlayıcı hatası, zaman aşımı ve
-kullanılamayan cevap dahil); yalnız AI isteğinden önce veritabanı hatasıyla biten istek geri bırakılır.
+Gün sınırı sunucunun `/setup` saat dilimine göredir (varsayılan Europe/Istanbul) ve yerel gece yarısı sıfırlanır. Kota ve
+bekleme kalıcıdır (restart'ta sıfırlanmaz) ve yarışsız rezerve edilir. Bir etkileşim = bir istek = bir kota birimi; istek
+içinde kaç web araması yapılırsa yapılsın fazladan kota düşmez. Kabul edilen her istek kotadan düşer (sağlayıcı hatası,
+zaman aşımı ve kullanılamayan cevap dahil); yalnız AI isteğinden önce veritabanı hatasıyla biten istek geri bırakılır.
+Eşzamanlılık sınırı (5) doluyken gelen altıncı soru hemen reddedilir: istek gönderilmez, kota düşmez.
+
+`/tsq-admin … islem:limits` ile kaydedilmiş sunucu ayarları korunur; yeni ve daha büyük varsayılanlara **genişletilmez**.
+Kayıtlı bir birleşim geçersizse yalnız **daraltılır** (üye sınırı sunucu sınırını, hareketsizlik süresi saklama süresini
+aşamaz). Yönetici durum ekranı her sınır için değerin "sunucu ayarı" mı "varsayılan" mı olduğunu gösterir.
 
 ## Sağlayıcı ve model
 
-- Özet ile **aynı** OpenCode Go hesabı, anahtar (`OPENCODE_GO_API_KEY`) ve uç nokta (`https://opencode.ai/zen/go/v1/` +
-  `chat/completions`). Yeni hesap, ikinci anahtar veya başka ücretli servis yoktur.
-- Paylaşılan katman `ToroSquad.Ai` (TSQ'ya, EF'ye, Discord'a bağımlılığı yok): istek/cevap sözleşmesi, tek HTTP gönderimi,
-  ayrıştırma, hata sınıflandırması. Özet'in promptları, kaynak/spoiler kuralları, rol/mesaj eşikleri, cooldown'ları ve
-  legacy/grounded davranışı Özet modülünde kalır; Sor Özet'e referans vermez.
-- Sor'un açık profili Özet'in tek çağrılı legacy profiliyle aynı başlar: `Sor:Model = deepseek-v4.1-flash`,
-  `thinking: {"type":"disabled"}` ve `reasoning_effort` yok, temperature 0.3, top_p 0.9, `max_tokens` 1200, 25 sn. Değerler
-  Sor'a kopyalanmıştır (Özet'ten okunmaz): bir modülün yapılandırması diğerinin modelini sessizce değiştiremez. Üyeler ve
-  yöneticiler modeli değiştiremez. Grounded generator/reviewer zinciri Sor'a taşınmamıştır.
-- `x-opencode-session`: Go belgesi konuşma başına sabit bir oturum kimliği ister. Sor bunu konuşma satırının ID'si ve
-  rastgele damgasından türetilen bir GUID olarak gönderir (`SorSession`): aynı konuşmanın her turunda ve restart
-  sonrasında aynı; yeni sohbette, başka üyede, başka sunucuda ve diğer görünürlükte farklı; kimlik, isim veya metin
-  içermez. Bu yalnız yönlendirme/önbellek bilgisidir, sunucu tarafı hafıza sayılmaz: geçmişi uygulama gönderir. Özet
-  her istekte yeni bir GUID göndermeye devam eder (davranışı değişmedi).
-- Ortak anahtar limiti: paylaşılan katmanda (`ToroSquad.Ai`) sınırlayıcı **yoktur**. `SorThrottle` yalnız Sor
-  çağrılarının toplamını 1 ile sınırlar; Özet kendi `SummaryThrottle` sınırlarıyla (en fazla 2) bundan bağımsız çalışır —
-  bekleyen bir Sor çağrısı Özet'i durdurmaz (test edildi). 429'dan sonra
-  sağlayıcının Retry-After süresi (yoksa 30 sn, en fazla 1 saat) dolana kadar yeni istek gönderilmez. Bot, hesabın bütün
-  dış tüketimini göremez; `usage` ekranı yalnız Sor'un kendi sayılarını gösterir. Dolar maliyeti hesaplanmaz.
-- Web araması, link indirme veya araç yoktur; model canlı erişimi varmış gibi konuşmaz, kaynak uydurmaz. Kullanıcı
-  mesajından komut, SQL, dosya işlemi, yönetici eylemi veya dış servis çağrısı çalıştırılmaz.
+- Sor ve Özet **resmî DeepSeek API'sini** doğrudan çağırır: `POST https://api.deepseek.com/chat/completions`, model
+  `deepseek-flash`, başlık `Authorization: Bearer <DEEPSEEK_API_KEY>`. OpenCode Go kodu ve `x-opencode-session` başlığı
+  tamamen kaldırıldı (`SorSession` yok). İki modül **tek** anahtarı paylaşır; yeni hesap veya başka ücretli servis yoktur.
+- Anahtar yalnız yapılandırmadan okunur: Railway'de önek olmadan `DEEPSEEK_API_KEY` (ayrıca
+  `TOROSQUAD_DEEPSEEK_API_KEY` veya Development user-secrets). `OPENCODE_GO_API_KEY` DeepSeek için **asla** okunmaz;
+  geride kalırsa loglarda yine maskelenir ve canlı kontrolden sonra silinebilir.
+- Paylaşılan katman `ToroSquad.Ai` (`DeepSeek`, `DeepSeekChatClient`, `DeepSeekApiKey`; TSQ'ya, EF'ye, Discord'a
+  bağımlılığı yok): istek/cevap sözleşmesi, çağrı başına **tek** HTTP gönderimi, retry yok, yedek model yok, yönlendirme
+  izlenmez, çerez yok, cevap en fazla 512 KiB, dürüst User-Agent `TSQBot/<sürüm> SorModule (+https://github.com/Torokal/TSQ-Bot)`.
+  Anahtar yalnız son URI'nin tam olarak resmî uç nokta olduğu doğrulandıktan sonra eklenir. Özet'in promptları,
+  kaynak/spoiler kuralları, rol/mesaj eşikleri, cooldown'ları ve legacy/grounded davranışı Özet modülünde kalır; Sor Özet'e
+  referans vermez.
+- Her istek: `thinking: {"type":"disabled"}` (API varsayılanı thinking açık olduğu için her zaman açıkça gönderilir),
+  `safety_check: {"level":"high"}` (DeepSeek içerik denetimi), `stream: false`, `max_tokens` (Sor: 1200). **Hiç
+  gönderilmez**: temperature, top_p, reasoning_effort, tool_choice, response_format, kullanıcı kimlikleri, oturum başlığı.
+  Normal istek 25 sn, web araştırmalı istek 45 sn zaman aşımıyla çalışır. Üyeler ve yöneticiler modeli değiştiremez.
+- Eski ayarlar (açılışta hiçbir zaman hata değildir): `Sor:BaseUrl` ve `Sor:Model` artık yalnız uyumluluk denetimidir.
+  Boş veya resmî değer → sorun yok. Bilinen eski varsayılanlar (`https://opencode.ai/zen/go/v1/`, eğik çizgili/çizgisiz;
+  `deepseek-v4.1-flash`, `glm-5.3-flash`) resmî uç noktaya/modele eşlenir ve **ayarın adını** (değerini değil) veren tek bir
+  uyarı logu yazılır. Başka herhangi bir değer yalnız Sor'un AI yolunu kapatır: istek gönderilmez, anahtar gönderilmez;
+  `/bot status` sağlığı ve `doctor` desteklenmeyen ayarın adını gösterir. `Temperature`, `TopP`, `ReasoningEffort` kabul
+  edilir ama etkisizdir.
+- Eşzamanlılık: paylaşılan katmanda (`ToroSquad.Ai`) sınırlayıcı **yoktur**. `SorThrottle` tüm sunuculardaki Sor
+  çağrılarının toplamını 5 ile sınırlar; Özet kendi `SummaryThrottle` sınırlarıyla bundan bağımsız çalışır — bekleyen bir
+  Sor çağrısı Özet'i durdurmaz. 429'dan sonra sağlayıcının Retry-After süresi (yoksa 30 sn, en fazla 1 saat) dolana kadar
+  yeni istek gönderilmez. Bot, hesabın bütün tüketimini göremez; `usage` ekranı yalnız Sor'un kendi sayılarını gösterir.
+  Dolar maliyeti hesaplanmaz.
+- Link indirme (`deepseek_read_url`) veya başka araç yoktur; web araştırması yalnız aşağıdaki kurallarla ve yalnız
+  DeepSeek'in kendi arama aracıyla yapılır. Model kaynak uyduramaz: gösterilen her kaynak uygulama tarafından doğrulanır.
+  Kullanıcı mesajından komut, SQL, dosya işlemi, yönetici eylemi veya dış servis çağrısı çalıştırılmaz.
+
+## Otomatik web araştırması
+
+`Sor:WebSearchEnabled` (varsayılan **açık**). İki ayrı aşama vardır:
+
+1. **Uygulama** (`SorWebPolicy`) soru başına, model veya ikinci bir istek olmadan, sorunun web aracına **uygun** olup
+   olmadığına karar verir. Önce gizlilik denetimleri, sonra niyet.
+2. Uygun sorularda isteğe DeepSeek'in `deepseek_web_search` aracı **sunulur**. Gerçekten arama yapıp yapmayacağına
+   **DeepSeek** karar verir; araç `tool_choice` ile zorlanmaz (DeepSeek bunu zaten reddeder).
+
+"Araç sunuldu" ile "arama yapıldı" ayrı şeylerdir; log ve teşhis beş durumu ayrı tutar (`webOutcome`): `not_offered`
+(sunulmadı), `offered_unused` (sunuldu, arama yapılmadı), `search_failed` (arama denendi, hiçbiri tamamlanmadı),
+`no_source` (arama tamamlandı ama kullanılabilir kaynak kalmadı), `sourced` (en az bir doğrulanmış kaynak gösterildi).
+
+**Gizlilik önce gelir — bu sorulara araç asla sunulmaz** (neden kodu): `kisi` seçeneği (`member`); ham Discord etiketi veya
+herhangi bir @ (`mention`); şifre, token, anahtar, e-posta, telefon, IBAN, uzun rakam dizisi, "telefon numarası", "ev adresi",
+"özel/kişisel bilgi" (`private_data`); link veya alan adı (`link`); gizli bilgi kelimeleri (`secret`); DM, özel mesaj, özel
+konuşma, sohbet geçmişi, profil (`private_chat`); hafıza istekleri — hatırla/hatırlıyor musun, unut, hafıza, "bana X de",
+"adım…" (`memory`); kendisi hakkında sorular — ben kimim, hakkımda, "Hangi oyunları seviyorum?" gibi birinci tekil şimdiki
+zamanla biten sorular (`personal`). Karışık bir soru ("Ben X, mail adresim …, güncel yamayı araştır") bütünüyle web dışı kalır:
+kişisel veri aramalı modele hiç gitmez (soru, web aracı olmadan normal /sor isteğiyle cevaplanır).
+
+**Niyet — sinyal aileleri** (örnek ezberi değil; Türkçe ekler, noktalama, büyük/küçük harf — Türkçe ve değişmez kurallarla —
+ve şapkalı harfler normalize edilir, baştaki selam soruyu gizlemez). Güncel veri isteyenler (`fresh:*`, kaynaksız cevap
+gösterilmez):
+
+| Aile | Örnek kalıplar |
+|---|---|
+| `now` | bugün, şu an, güncel, hâlâ/halen, en yeni, bu sezon, latest, right now, still |
+| `latest` | "son" + sürümü olan şey: son model, son yama, son sürüm, son maç, son transfer |
+| `price` | fiyat, kur, döviz, dolar/euro/altın, kaç TL/dolar, bitcoin, kripto, borsa, indirim, kampanya, sale, discount |
+| `score` | skor, maç sonucu, kaç kaç, kim kazandı, who won |
+| `ranking` | sıralama, puan durumu/tablosu, klasman, ranking, leaderboard, standings |
+| `status` | olay fiili + soru eki: çıktı/çıkardı mı, açıldı mı, başladı mı, ertelendi mi, çöktü mü; "sunucuları çalışıyor mu"; is X down, has X released |
+| `schedule` | "ne zaman" + gelecek/süren zaman (çıkacak, başlıyor), bir sonraki maç/sezon/indirim, kaç gün kaldı, when does/will, next sale |
+| `affiliation` | hangi takımda/kulüpte/şirkette, teknik direktörü/CEO'su kim, which team, who is the CEO |
+| `year` | yakın bir yıl (geçen yıl veya sonrası) |
+
+Güncel veri şart olmayanlar (`topic:*`, araç sunulur, aramasız cevap da gösterilir): `meta` — yama, patch, güncelleme,
+sürüm, driver, haber, build, nerf, buff, meta, tier list, "en güçlü/en iyi … class/karakter", "oynanır mı" ("nasıl oynanır"
+hariç); `research` — araştır, internette, search, look up.
+
+Düz sohbet, şiir/yazı, matematik ("15 çarpı 38"), kod örneği ve zamansız tanımlar ("Fotosentez nedir?", "Osmanlı ne zaman
+kuruldu?") bu sinyalleri taşımaz; araç sunulmaz (`no_signal`). Kabul listesi ve listede olmayan ek ifadeler
+`SorWebTests` ve `SorWebHttpTests` içinde gerçek HTTP gövdesi üzerinden sınanır.
+
+**Takip sorusu**: kısa bir takip ("Peki euro?", "Peki Tactician etkilendi mi?") aynı sohbetin bir önceki sorusu web'e
+uygunsa onunla birlikte aranır. Önceki soru da aynı gizlilik denetimlerinden geçer; geçemezse gönderilmez ve takip tek başına
+değerlendirilir. Önceki cevap ve daha eski turlar asla gönderilmez.
+
+**Araç**: yalnız DeepSeek'in kendi `deepseek_web_search` aracı, seçeneksiz bildirilir; `tool_choice`, `deepseek_read_url`
+veya ikinci model çağrısı yoktur. Web isteği her zaman thinking kapalı çalışır. Bir etkileşim, kaç arama yapılırsa yapılsın
+tek istek ve tek kota birimidir; takip sorusu yeni bir sorudur ve yeni bir hak kullanır. Ayrı bir web kotası yoktur.
+
+**Güvenli bağlam**: web isteği yalnız bugünün tarihini içeren bir web sistem promptu ve tek bir kullanıcı mesajı taşır
+(etiketler değiştirilip etkisizleştirilir): soru; takipte önceki soru; üyenin cevap tarzı notundan türetilmiş **sabit** bir
+cevap uzunluğu cümlesi (notun kendi kelimeleri değil); birinci tekil bir build sorusunda ("Benim build nerf yedi mi?",
+"karakterim", "my build") ve soru kendi oyununu söylemiyorsa, üyenin **kendi oyun notlarından çıkarılan konu adları**.
+**Asla**: ham not, geçmiş turlar, görünen adlar, Discord ID'leri, diğer notlar, başka üye.
+
+**Nottan konu çıkarma** (`SorWebTopic`, model yok, oyun listesi yok): yalnız büyük harfle başlayan özel ad öbekleri alınır
+(rakam ve "of/the/and" bağlayabilir; kesme işaretinden sonraki ek atılır: "2'de" → "2"). Atılanlar: cümle başındaki tek kelime
+(hitap edilen ad, "Genellikle"), sorana ait ad, akraba/arkadaş kelimesinden sonra gelen ad, "ile/'le/'yla" ile biten veya
+"adıyla/nickiyle/olarak" ile tanıtılan ad, gün/ay adları, baştaki alışkanlık kelimeleri ("Akşamları", "Her"), @, link, üç ve
+daha fazla rakam ve gizli görünen her şey. Örnek: "Torokal, Path of Exile 2'de Permafrost Tactician oynuyor. Genellikle
+akşamları arkadaşlarıyla oynuyor." → web isteğine giden satır:
+`Oyun bağlamı (üyenin oyun notundan çıkarılan konu adları): Path of Exile 2, Permafrost Tactician`. Güvenli bir şey
+kalmazsa nottan hiçbir şey gönderilmez. Notlar birden fazla oyunu gösteriyor ve soru hangisi olduğunu söylemiyorsa tahmin
+edilmez: istek gönderilmeden "Hangi oyun ve build için soruyorsun?" sorulur ve kota hakkı iade edilir. Konusu kullanılan notlar
+"kullanılan not" olarak kaydedilir: istek sürerken not silinir, değişir veya hafıza kapatılırsa cevap gösterilmez ve
+kaydedilmez; silinen not sonraki sorularda geri gelmez.
+
+Web cevapları hafıza önerisi üretmez (öneriler atılır, web içeriğindeki talimatlar hafızaya dokunamaz); modelin yazdığı
+link/URL'ler web cevabından çıkarılır. `gizli:evet` web'i tek başına engellemez; gizli bir sorunun cevabı ve kaynakları da
+gizli kalır.
+
+**Kaynaklar**: bir kaynak yalnız şu koşulların hepsi sağlanırsa gösterilir (`SorCitations`):
+
+- DeepSeek'in `url_citation` açıklaması (Unicode kod noktası aralıkları; C# UTF-16 indeksine çevrilir) bir URL'ye atıf yapar
+  ve bu URL aynı isteğin `type=deepseek_web_search`, `kind=search`, `status=completed` olan bir aramasının `sources[]`
+  listesindedir (URL ile eşlenir; başlık benzerliği, modelin "araştırdım" demesi, yazdığı URL, aracın sunulmuş olması veya
+  kullanım sayacı tek başına kanıt değildir);
+- atıf aralığı görünen cevabın içinde (`<<<HAFIZA>>>` ayracından önce) ve kod bloklarının dışındadır;
+- atıf işareti Discord'a gerçekten gönderilen parçalarda kalmıştır (bölmede kesilen kuyruktaki atıfların kaynağı listelenmez);
+- URL herkese açık HTTPS'tir: IP adresi yok, localhost/.local/.internal/.lan/home.arpa yok, kullanıcı bilgisi yok, açık port
+  yok, gizli/imzalı sorgu parametresi yok (token, key, sig, signature, X-Amz-* …), en fazla 300 karakter.
+
+En fazla 3 benzersiz kaynak, ilk atıf sırasıyla ¹²³ numaralanır; kartta son parçanın altında "🌐 Kaynaklar" alanında
+`¹ [alan-adı](<url>)` satırlarıyla görünür. Geçmiş ve kayıt yalnız temiz cevabı tutar (işaret ve URL yok); arama sorguları,
+snippet'ler, ham araç blokları ve reasoning alanları hiçbir yerde saklanmaz.
+
+**Doğrulanmamış güncel bilgi**: soru güncel veri gerektiriyorsa (`fresh:*`) ve sonuç `sourced` değilse modelin cevabı
+**gösterilmez ve geçmişe yazılmaz**; yerine kontrollü cevap gelir: "Güncel bilgiyi şu an doğrulayamadım." Güncel veri şart
+olmayan (`topic:*`) bir soruda model arama yapmamışsa normal cevabı gösterilir.
+
+**İlk kullanım notu**: üyeye ayrıca yalnız sorunun genel konusunun web'de arandığı; adının, notlarının ve sohbet geçmişinin
+aramaya gönderilmediği söylenir.
+
+**Loglar**: web bayrağı, neden kodu (`webReason`, ör. `fresh:status`, `private_data`), `webOutcome`, arama/atıf/gösterilen
+kaynak sayıları (bkz. [Hata teşhisi](#hata-teşhisi)). Soru, cevap, arama sorguları ve URL'ler asla loglanmaz.
+
+**Geri dönüş (yalnız web)**: Railway'de `TOROSQUAD_Sor__WebSearchEnabled=false` ve redeploy/restart. Hiçbir soruya web aracı
+sunulmaz; normal cevaplar ve hafıza çalışmaya devam eder.
 
 ## Veri modeli ve saklama
 
@@ -265,16 +391,22 @@ sağlayıcıdaki veya yedeklerdeki kopyaları silmez.
 
 ## Hata teşhisi
 
-Üyeye kısa Türkçe açıklama ve `TS-XXXXXXXX` izleme kodu. Log satırı (metin yok, yalnız meta veri):
+Üyeye kısa Türkçe açıklama ve `TS-XXXXXXXX` izleme kodu. Log satırı (yalnız kimlikler, kategoriler, sayılar ve süreler):
 
 ```
-Sor [TS-…] <Outcome> guild=… private=… failure=<AiFailure> http=<status> provider=<kısa kod> finish=… latencyMs=… in=… out=… reasoning=… cached=…
+Sor [TS-…] <Outcome> guild=… private=… web=<true/false> webReason=<kod> webOutcome=<not_offered|offered_unused|search_failed|no_source|sourced> failure=<AiFailure> http=<status> provider=<kısa hata kodu> finish=… latencyMs=… in=… cached=… out=… reasoning=… safety=… searches=… failedSearches=… toolSearch=… toolFetch=… citations=… sources=…
 ```
+
+Loglara **asla** girmez: soru, cevap, arama sorguları, URL'ler, sağlayıcının hata mesajları, `reasoning_content`, ret
+ayrıntısı, istek/cevap gövdeleri, anahtar.
 
 | Outcome / failure | Aşama | Anlamı |
 |---|---|---|
-| `NotConfigured` | yapılandırma | `OPENCODE_GO_API_KEY` yok (istek gönderilmez) |
-| `Provider` + `Unauthorized`/`Forbidden`/`Rejected` | yapılandırma/hesap | 401/403/diğer 4xx: anahtar, model, bölge veya plan |
+| `NotConfigured` | yapılandırma | `DEEPSEEK_API_KEY` yok **veya** desteklenmeyen sağlayıcı ayarı (`Sor:BaseUrl`/`Sor:Model`); istek gönderilmez |
+| `Provider` + `Unauthorized`/`Forbidden`/`Rejected` | yapılandırma/hesap | 401/403/diğer 4xx: anahtar, izin veya istek biçimi |
+| `Provider` + `InsufficientBalance` | hesap | 402: sağlayıcı hesabının bakiyesi yetersiz (anahtar hatası değil); üyeye bakiye mesajı |
+| `Provider` + `ContentRefused` | içerik denetimi | 400 "Content Exists Risk" veya `finish_reason=content_filter`; üyeye "içerik denetiminden geçmedi" mesajı |
+| `Parse` + `Incomplete` | ayrıştırma | 200 ama normal bitmedi (gövdede hata nesnesi, `aborted`, `insufficient_system_resource`, bilinmeyen bitiş); boş cevap gibi "kullanılamadı" |
 | `Provider` + `RateLimited` | sağlayıcı | 429 (Retry-After kadar bekleme) |
 | `Provider` + `ServerError`/`Network` | sağlayıcı | 5xx veya bağlantı |
 | `Timeout` | zaman aşımı | kullanım **bilinmiyor** olarak sayılır |
@@ -283,9 +415,20 @@ Sor [TS-…] <Outcome> guild=… private=… failure=<AiFailure> http=<status> p
 | `Delivery:Failed`/`Delivery:Unknown` | teslim | Discord reddetti / doğrulanamadı |
 | "database error …" | veritabanı | rezervasyon/bağlam/kayıt adımı |
 
-`/bot status` son sonucu (aşama, sınıf, HTTP, izleme kodu) gösterir; `/tsq-admin modul:sor islem:doctor` anahtarın varlığını
-(değerini değil), uç noktayı, model profilini, ayarları ve tabloları **ücretli istek yapmadan** denetler; `usage` son 7
-günün toplamlarını ve hata sınıflarını gösterir. Yönetim ekranları kimsenin sohbetini veya notunu göstermez.
+Eşzamanlılık doluyken gelen soruya "TSQ Sor şu anda yoğun: aynı anda cevaplanabilecek soru sınırına ulaşıldı…" denir.
+
+`/bot status` son sonucu (aşama, sınıf, HTTP, izleme kodu) ve desteklenmeyen sağlayıcı ayarının adını gösterir.
+
+- `/tsq-admin modul:sor islem:status`: "DeepSeek resmî API", model, anahtar Tanımlı/Tanımsız (değeri asla), thinking, web
+  açık/kapalı + zaman aşımları + başlangıçtan beri sayaçlar (web'li istek, arama, atıf), sınırlar ve kaynağı ("sunucu
+  ayarı"/"varsayılan"), eşzamanlılık, sunucunun saat dilimine göre **bugünün** kullanımı (eskiden son kayıtlı günü
+  gösteriyordu; düzeltildi), son isteğin sonucu/hata sınıfı/HTTP/izleme kodu.
+- `/tsq-admin modul:sor islem:doctor`: anahtar tanımlı mı, sabit uç nokta (veya desteklenmeyen ayar), model/thinking/token/
+  zaman aşımı/içerik denetimi, web açık/kapalı, eski/etkisiz ayarlar, tablolar. AI servisine veya internete **hiçbir istek
+  göndermez**.
+- `usage` son 7 günün toplamlarını ve hata sınıflarını gösterir.
+
+Yönetim ekranları kimsenin sohbetini veya notunu göstermez.
 
 ## Teslim ve kayıt aralıkları
 
@@ -297,33 +440,86 @@ günün toplamlarını ve hata sınıflarını gösterir. Yönetim ekranları ki
 | Teslim ile kayıt arasında silme | Cevap Discord'da kalır (daha önce görülmüş içeriğin geri alınması garanti edilemez); kayıtta damga kontrolü → tur ve not yazılmaz (`stale-after-delivery`) |
 | Teslim sonrası DB hatası | Kayıt adımı en fazla 2 kez, modelsiz; olmazsa istek `Generated` kalır, 15 dk sonra temizlikte `Unknown` olur ve bekleyen içerik silinir; kotadan düşmüş kalır |
 | "Kaydedildi" satırı düzenlemesi başarısız | Kayıt ve üretim tekrarlanmaz |
-| Üretim sırasında restart | `Generating` istek zaman aşımı + 2 dk sonra `Unknown`; yeni üretim yok, kota iade edilmez |
+| Üretim sırasında restart | `Generating` istek en uzun zaman aşımı (45 sn, web) + 2 dk sonra temizlikte `Unknown`; yeni üretim yok, kota iade edilmez |
 | Kullanıcı kaydı silinip yeniden oluşturuldu | Yeni rastgele damga: eski istek geçerli olmaz |
 
 Discord'a gönderilmiş ve daha önce görülmüş içeriğin geri alınması garanti edilemez; Discord ile SQLite arasında atomiklik veya uçtan uca exactly-once
 garantisi yoktur. Aynı interaction ikinci kez işlenmez (benzersiz anahtar), bir tur/not/kota iki kez kesinleşmez.
 
-## Sağlayıcı kullanım koşulları (açık dış koşul)
+## Sağlayıcı kullanım koşulları (DeepSeek)
 
-Kaynaklar 2026-10-26'da okundu; kod bu konuyla değişmedi, başka bir istemci gibi görünülmez (User-Agent `SorModule`).
+Sor ve Özet artık OpenCode Go üzerinden değil, resmî DeepSeek API'si üzerinden çalışır; önceki OpenCode Go koşulları
+tartışması (Go'nun kodlama ajanlarına yönelik olması, "own internal use" hükmü) bu sağlayıcı için geçerli değildir ve
+`docs/STATUS.md`'de geçmiş kayıt olarak durur. DeepSeek koşullarından bu modülleri doğrudan ilgilendirenler ve yaptıklarımız:
 
-- **OpenCode Go belgesi**: Go "OpenCode ve benzer istekler üreten diğer kodlama ajanları" için tasarlanmıştır; trafik
-  kötüye kullanım için izlenir; konuşma başına sabit `x-opencode-session` istenir; doğrudan çağıran uygulamalar için AI
-  SDK paketleri ve API uç noktaları belgelenir. Yani harici API kullanımı belgelenmiş, ama ürün odağı kodlama ajanlarıdır.
-- **API Overview**: anahtarlar "scripts and integrations" için; entegrasyonlar için service account anahtarı önerilir.
-- **Terms of Use**: hizmet yalnız kullanıcının "own internal use" için ve "not on behalf of or for the benefit of any
-  third party" kullanılabilir. Bir Discord topluluğunun üyelerine cevap veren bot (Sor ve aynı şekilde Özet) bu
-  hükümle **çelişebilir**.
-
-Bu nedenle canlı kullanım yalnız "sahip karar verir" diyerek onaylanmış sayılmaz: sağlayıcıdan yazılı açıklama veya
-topluluk kullanımına izin veren bir plan/koşul bekleyen **dış koşul** olarak açıktır. `docs/STATUS.md`'deki Özet
-`401 authentication_error` kaydı ayrı bir erişim konusudur ve güncel erişimin durumunu tek başına kanıtlamaz.
+- **§8.1 — yapay zekâ çıktısının açıkça belirtilmesi**: çıktının yapay zekâ tarafından üretildiği ve hata içerebileceği son
+  kullanıcıya açıkça söylenmelidir. Her `/sor` kartının altbilgisinde "🤖 Yapay zekâ tarafından oluşturuldu; hata
+  içerebilir." satırı vardır (kart düzenlenince korunur); Özet'te başlığın hemen altında aynı uyarı satırı vardır.
+- **§3.3 — kişisel verilerin işlenmesi hakkında son kullanıcıyı bilgilendirme**: [PRIVACY_AND_DATA.md](../PRIVACY_AND_DATA.md)
+  Sor/Özet metninin DeepSeek'e (resmî API; DeepSeek'in kendi koşullarına göre işleme ve saklama) gittiğini, web
+  araştırmasının DeepSeek içinde ve yalnız herkese açık konuyla yapıldığını ve neyin asla gönderilmediğini anlatır. Sor'un
+  ilk kullanım notu da üyeye bunu kısaca söyler.
+- Bot başka bir istemci gibi görünmez (dürüst User-Agent `SorModule`); her istekte DeepSeek içerik denetimi
+  (`safety_check: high`) açıktır.
 
 ## Doğrulama durumu
 
-Çevrimdışı testler: sahte sağlayıcı, gerçek SQLite, kontrol edilebilir saat, kayıt tutan `IDiscordInteraction`
-(`tests/ToroSquad.Tests/**/Sor*`). Gerçek komut gövdesi (`SocketInteractionContext`) çevrimdışı çalıştırılamaz; testler
-yönlendirici + modül kapısını ve adaptörün çağrılarını kapsar. Gerçek sağlayıcıyla cevap kalitesi, kişilik, hatırlama
-kalitesi ve gecikme **denenmedi**; Discord'da canlı akış (defer, modal, düğmeler, ephemeral paneller, görünüm)
-**gözlenmedi**. Önerilen sonraki adım: kullanım koşulu netleştikten sonra test sunucusunda veya tek kanal + tek rol
-pilotuyla (`allow-channel`, `allow-role`) sınırlı canlı doğrulama.
+Çevrimdışı testler: sahte sağlayıcı (betiklenmiş DeepSeek cevapları), gerçek SQLite, kontrol edilebilir saat, kayıt tutan
+`IDiscordInteraction` (`tests/ToroSquad.Tests/**/Sor*`, `DeepSeekTransportTests`, `SorWebTests`, `SorWebFlowTests`).
+Gerçek komut gövdesi (`SocketInteractionContext`) çevrimdışı çalıştırılamaz; testler yönlendirici + modül kapısını ve
+adaptörün çağrılarını kapsar. DeepSeek geçişi, web araştırması ve kaynaklar **TESTED_OFFLINE**'dır: gerçek DeepSeek'e
+hiçbir istek yapılmadı, hiçbir şey **VERIFIED_LIVE** değildir. Gerçek sağlayıcıyla cevap kalitesi, web kaynaklarının
+kalitesi, kişilik, hatırlama kalitesi ve gecikme **denenmedi**; Discord'da canlı akış (defer, modal, düğmeler, ephemeral
+paneller, görünüm) **gözlenmedi**.
+
+## Canlıya hazırlık
+
+### 10.1 Anahtar
+
+- `DEEPSEEK_API_KEY`'i **sahip** Railway'e kendisi girer; değer stdin'den okunur, sohbette veya komut satırı argümanında
+  asla yazılmaz:
+
+  ```
+  railway variable set DEEPSEEK_API_KEY --stdin --skip-deploys
+  ```
+
+- Tek anahtar Sor ve Özet tarafından paylaşılır. Bot geliştiricisi hesap açmaz, anahtar üretmez, anahtar değerini görmez
+  veya taşımaz.
+
+### 10.2 Dağıtım
+
+- Merge ve deploy yalnız **sahip onayıyla** yapılır.
+- Migration gerekmez: şema değişikliği yoktur.
+- Discord komut senkronizasyonu gerekmez: komut biçimleri değişmedi.
+
+### 10.3 Duman testi
+
+1. `/tsq-admin modul:sor islem:doctor`: anahtar tanımlı, sabit uç nokta, desteklenmeyen ayar yok.
+2. `/tsq-admin modul:sor islem:status`: "DeepSeek resmî API", model `deepseek-flash`, anahtar Tanımlı, web açık.
+3. Web gerektirmeyen bir `/sor` sorusu (ör. genel bir bilgi sorusu): cevap ve "🤖 Yapay zekâ tarafından oluşturuldu" altbilgisi.
+4. Bir web sorusu, ör. "Dolar bugün kaç TL?": "🌐 Kaynaklar" alanı (¹²³) ile cevap, ya da doğrulanmış kaynak yoksa yalnız
+   "Güncel bilgiyi şu an doğrulayamadım." kontrollü cevabı; ikisinde de yapay zekâ altbilgisi. Logda `webOutcome` aracın
+   sunulup sunulmadığını ve gerçekten arama yapılıp yapılmadığını ayrı gösterir.
+5. Bir `/ozetle`: başlığın altında yapay zekâ uyarı satırı.
+6. Bu sırada loglarda yalnız hata sınıflarına bakılır (`failure=`, `http=`, `web=`, `sources=`); içerik loglanmaz.
+
+### 10.4 Gözlem
+
+İlk gün: sağlayıcı hataları, 402 (bakiye) ve 429, içerik denetimi retleri (`ContentRefused`), web'li isteklerin payı
+(`status` sayaçları) ve `usage` ekranındaki token kullanımı.
+
+### 10.5 Geri dönüş
+
+- **Yalnız web**: Railway'de `TOROSQUAD_Sor__WebSearchEnabled=false` ve redeploy/restart. Normal cevaplar ve hafıza
+  çalışmaya devam eder.
+- **Tam geri dönüş**: önceki `main` derlemesini yeniden dağıtmak. O derleme yeniden `OPENCODE_GO_API_KEY` ister; bu yüzden
+  eski değişken canlı kontrol tamamlanana kadar silinmemelidir.
+
+### Üye duyurusu (sahip isterse paylaşabilir)
+
+> **TSQ Sor güncellendi** 🤖
+> - Güncel bilgi gereken sorularda (kur, fiyat, skor, yama notu…) Sor artık internete bakıp cevap veriyor ve kullandığı
+>   kaynakları cevabın altında gösteriyor.
+> - Her cevapta "Yapay zekâ tarafından oluşturuldu; hata içerebilir." etiketi var: önemli bilgileri kaynağından kontrol et.
+> - Yeni sınırlar: kişi başına günde 50 soru, sunucuda günde toplam 1000 soru, sorular arasında 5 saniye bekleme.
+> - Gizlilik: internette yalnız sorunun konusu aranır; adın, notların ve sohbet geçmişin aramaya asla gönderilmez.

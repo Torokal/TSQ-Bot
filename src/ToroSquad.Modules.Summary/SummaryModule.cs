@@ -16,8 +16,9 @@ namespace ToroSquad.Modules.Summary;
 /// TSQ Özet: /ozetle summarizes the latest member messages of the channel or thread it ran in (docs/summary/TSQ_SUMMARY.md).
 /// The messages are read over REST when asked — no message events, no cache, no listener, nothing stored; the application
 /// needs Message Content access (Developer Portal) for other members' text, the gateway intents stay Guilds. One summary =
-/// one AI request to the configured OpenCode Go model (<see cref="SummaryOptions.Model"/>): no retry, no fallback model, no
-/// second pass. The API key comes only from <see cref="SummaryOptions.ApiKeyVariable"/>; without it /ozetle answers
+/// one AI request to the official DeepSeek API (model deepseek-flash, content review on, never web search): no retry, no
+/// fallback model, no repair pass (the grounded mode adds exactly one review request). The API key comes only from
+/// <see cref="SummaryOptions.ApiKeyVariable"/>; without it /ozetle answers
 /// "not configured" and the rest of the bot is unaffected. A stateless module: no tables, no migration, no background jobs.
 /// Off by default in every guild (/modules enable summary), like every other optional module.
 /// </summary>
@@ -44,19 +45,19 @@ public sealed class SummaryModule : IToroModule
         services.AddOptions<SummaryOptions>().Bind(configuration.GetSection(SummaryOptions.Section));
         services.AddSingleton(new LocalizationSource(typeof(SummaryModule).Assembly, "ToroSquad.Modules.Summary.Localization"));
 
-        // The key (shared with every OpenCode Go feature): user-secrets/configuration first (development), then the plain
-        // environment variable (Railway Variables).
-        services.AddOpenCodeGoApiKey(configuration[SummaryOptions.ApiKeyVariable]);
+        // The key (shared with TSQ Sor), from configuration only: the host resolves DEEPSEEK_API_KEY from its providers.
+        services.AddDeepSeekApiKey(configuration[SummaryOptions.ApiKeyVariable]);
 
-        // The shared transport settings (fixed base URL, no redirects, no cookies, bounded answer size) with this module's own
-        // User-Agent; the per-request timeout is applied on the injected clock (the client's timeout is a backstop).
-        services.AddOpenCodeGoHttpClient(OpenCodeSummaryAiClient.HttpClientName, sp =>
-        {
-            var options = sp.GetRequiredService<IOptions<SummaryOptions>>().Value;
-            return (options.BaseUrl, options.LongestRequestTimeout + TimeSpan.FromSeconds(5), UserAgent(sp.GetService<ProductInfo>()?.Version));
-        });
+        // The shared transport settings (fixed official endpoint, no redirects, no cookies, bounded answer size) with this
+        // module's own User-Agent; the per-request timeout is applied on the injected clock (the client's timeout is a backstop).
+        services.AddDeepSeekHttpClient(DeepSeekSummaryAiClient.HttpClientName, sp =>
+            (sp.GetRequiredService<IOptions<SummaryOptions>>().Value.LongestRequestTimeout + TimeSpan.FromSeconds(5), UserAgent(sp.GetService<ProductInfo>()?.Version)));
 
-        services.AddSingleton<ISummaryAiClient, OpenCodeSummaryAiClient>();
+        var ignored = configuration.GetSection(SummaryOptions.Section).GetChildren().Select(c => c.Key)
+            .Where(k => SummaryOptions.IgnoredSettings.Contains(k, StringComparer.OrdinalIgnoreCase)).Select(k => SummaryOptions.Section + ":" + k).ToList();
+        services.AddSingleton<ISummaryAiClient>(sp => new DeepSeekSummaryAiClient(sp.GetRequiredService<IHttpClientFactory>(),
+            sp.GetRequiredService<IOptions<SummaryOptions>>(), sp.GetRequiredService<DeepSeekApiKey>(), sp.GetRequiredService<TimeProvider>(),
+            sp.GetService<Microsoft.Extensions.Logging.ILogger<DeepSeekSummaryAiClient>>(), ignored));
         services.AddSingleton<SummaryThrottle>();
         services.AddSingleton<SummaryService>();
         services.AddSingleton<IModuleHealthCheck, SummaryHealthCheck>();

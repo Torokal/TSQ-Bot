@@ -87,10 +87,15 @@ TSQ Live (isteğe bağlı, [live/TSQ_LIVE.md](live/TSQ_LIVE.md)): `TOROSQUAD_Liv
 `TOROSQUAD_Live__Kick__ClientId` + `TOROSQUAD_Live__Kick__ClientSecret` (**secret**); `TOROSQUAD_Live__GuildId` yalnızca
 `Discord:AllowedGuildIds` tek sunucu değilse. Ayrıca sunucuda `/modules enable live` ve kanalda Mention Everyone izni.
 
-TSQ Özet (isteğe bağlı, [summary/TSQ_SUMMARY.md](summary/TSQ_SUMMARY.md)): `OPENCODE_GO_API_KEY` (**secret**, önek yok;
-yoksa `/ozetle` "yapılandırılmamış" der, diğer modüller etkilenmez). Değeri sohbete yazmadan girmek için:
-`railway variable set OPENCODE_GO_API_KEY --stdin --skip-deploys` (değer stdin'den okunur, çıktıda gösterilmez).
-Ayrıca sunucuda `/modules enable summary`.
+TSQ Özet ve TSQ Sor (isteğe bağlı, [summary/TSQ_SUMMARY.md](summary/TSQ_SUMMARY.md), [sor/TSQ_SOR.md](sor/TSQ_SOR.md)):
+`DEEPSEEK_API_KEY` (**secret**, önek yok; resmî DeepSeek API anahtarı, iki modül aynı anahtarı paylaşır; yoksa `/ozetle` ve
+`/sor` "yapılandırılmamış" der, diğer modüller etkilenmez). `OPENCODE_GO_API_KEY`'in yerini alır: eski değişken artık
+okunmaz (geride kalırsa loglarda yine maskelenir) ve canlı kontrolden sonra silinebilir — önceki `main` derlemesine tam
+geri dönüş onu yeniden ister. Değeri sohbete yazmadan girmek için:
+`railway variable set DEEPSEEK_API_KEY --stdin --skip-deploys` (değer stdin'den okunur, çıktıda gösterilmez).
+İsteğe bağlı: `TOROSQUAD_Sor__WebSearchEnabled` (varsayılan `true`; `false` → Sor'un otomatik web araştırması kapanır,
+normal cevaplar ve hafıza çalışmaya devam eder; redeploy/restart gerekir). Ayrıca sunucuda `/modules enable summary` /
+`/modules enable sor`.
 
 İsteğe bağlı: `TOROSQUAD_Esports__Liquipedia__ApiKey` (secret, yoksa HLTV zenginleştirme kapalı kalır),
 `TOROSQUAD_Esports__Liquipedia__UserAgent`, `TOROSQUAD_Bot__OperatorContact`. Gerekmeyenler: `DOTNET_ENVIRONMENT`

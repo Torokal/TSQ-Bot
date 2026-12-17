@@ -36,7 +36,9 @@ public readonly record struct SummaryModeDecision(SummaryGenerationMode Mode, Su
 
 /// <summary>
 /// Section "Summary". Nothing here is a secret: the API key comes only from <see cref="ApiKeyVariable"/> (environment
-/// variable, or user-secrets in development). Defaults are the production values; every value is validated at startup.
+/// variable, or user-secrets in development). Defaults are the production values; every value is validated at startup —
+/// except the provider target settings (<see cref="BaseUrl"/> and the model ids), which never stop the bot: an unsupported
+/// value closes only the AI path of /ozetle (<see cref="ProviderCheck"/>).
 /// </summary>
 public sealed class SummaryOptions
 {
@@ -55,24 +57,18 @@ public sealed class SummaryOptions
     public int GroundedMaxOutputTokens { get; set; } = 2000;
 
     /// <summary>
-    /// Grounded mode only — the model that writes the draft. It is called WITHOUT a <c>thinking</c> object and with
-    /// <see cref="GroundedGeneratorReasoningEffort"/>: the request shape checked for a model that lists effort levels and no
-    /// on/off switch. The legacy request keeps <see cref="Model"/>.
+    /// Compatibility only: the generator's former model setting. Unset or <c>deepseek-flash</c> is the official model; a known
+    /// former TSQ default (<c>glm-5.3-flash</c>, <c>deepseek-v4.1-flash</c>) is mapped to it with a warning; anything else closes
+    /// /ozetle's AI path (never sent).
     /// </summary>
-    public string GroundedGeneratorModel { get; set; } = "glm-5.3-flash";
+    public string? GroundedGeneratorModel { get; set; }
 
-    /// <summary><c>reasoning_effort</c> of the grounded generator request (the lowest level the model lists).</summary>
-    public string GroundedGeneratorReasoningEffort { get; set; } = "low";
+    /// <summary>Compatibility only, like <see cref="GroundedGeneratorModel"/>: the reviewer's former model setting.</summary>
+    public string? GroundedReviewerModel { get; set; }
 
     /// <summary>
-    /// Grounded mode only — the model that reviews the draft against the records (the second and last request of a run).
-    /// It is called with <c>thinking: {"type": "disabled"}</c> and no <c>reasoning_effort</c>, the shape checked for it.
-    /// </summary>
-    public string GroundedReviewerModel { get; set; } = "deepseek-v4.1-flash";
-
-    /// <summary>
-    /// The whole grounded generator request (connect + answer). Longer than <see cref="RequestTimeoutSeconds"/>: the same
-    /// generator request took between 5 and more than 25 seconds in the checks. One request, never a retry.
+    /// The whole grounded generator request (connect + answer). Longer than <see cref="RequestTimeoutSeconds"/>: it writes a
+    /// sourced JSON draft. One request, never a retry.
     /// </summary>
     public int GroundedGeneratorTimeoutSeconds { get; set; } = 35;
 
@@ -95,9 +91,36 @@ public sealed class SummaryOptions
     public TimeSpan LongestRequestTimeout =>
         TimeSpan.FromSeconds(Math.Max(RequestTimeoutSeconds, Math.Max(GroundedGeneratorTimeoutSeconds, GroundedReviewerTimeoutSeconds)));
 
-    public SummaryAiProfile GroundedGenerator => new(GroundedGeneratorModel, SummaryThinking.EffortOnly, GroundedGeneratorReasoningEffort, GroundedGeneratorTimeout);
+    public SummaryAiProfile GroundedGenerator => new("generator", GroundedGeneratorTimeout);
 
-    public SummaryAiProfile GroundedReviewer => new(GroundedReviewerModel, SummaryThinking.Disabled, null, GroundedReviewerTimeout);
+    public SummaryAiProfile GroundedReviewer => new("reviewer", GroundedReviewerTimeout);
+
+    /// <summary>
+    /// The provider target settings, checked against the official API (<see cref="DeepSeek.CheckBaseUrl"/>,
+    /// <see cref="DeepSeek.CheckModel"/>): the setting NAMES that are former defaults (used as the official target, with a
+    /// warning) and those that are unsupported (the AI path stays closed). Values are never reported.
+    /// </summary>
+    public (IReadOnlyList<string> Legacy, IReadOnlyList<string> Unsupported) ProviderCheck()
+    {
+        var legacy = new List<string>();
+        var unsupported = new List<string>();
+        void Add(string name, ProviderSettingStatus status)
+        {
+            if (status == ProviderSettingStatus.Legacy)
+                legacy.Add($"{Section}:{name}");
+            else if (status == ProviderSettingStatus.Unsupported)
+                unsupported.Add($"{Section}:{name}");
+        }
+
+        Add(nameof(BaseUrl), DeepSeek.CheckBaseUrl(BaseUrl));
+        Add(nameof(Model), DeepSeek.CheckModel(Model));
+        Add(nameof(GroundedGeneratorModel), DeepSeek.CheckModel(GroundedGeneratorModel));
+        Add(nameof(GroundedReviewerModel), DeepSeek.CheckModel(GroundedReviewerModel));
+        return (legacy, unsupported);
+    }
+
+    /// <summary>Former settings that no longer have any effect (temperature and top_p are ignored with the content review; no effort level is sent).</summary>
+    public static readonly IReadOnlyList<string> IgnoredSettings = ["Temperature", "TopP", "ReasoningEffort", "GroundedGeneratorReasoningEffort"];
 
     /// <summary>
     /// The mode of a run in <paramref name="channelId"/> (the interaction's own channel or thread id). Global Grounded wins
@@ -108,8 +131,8 @@ public sealed class SummaryOptions
         : Array.IndexOf(GroundedCanaryChannelIds, channelId) >= 0 ? new(SummaryGenerationMode.Grounded, SummaryModeSource.Canary)
         : new(SummaryGenerationMode.Legacy, SummaryModeSource.Legacy);
 
-    /// <summary>The OpenCode Go API key: an environment variable (Railway Variables), or a user-secrets key of the same name.</summary>
-    public const string ApiKeyVariable = OpenCodeGo.ApiKeyVariable;
+    /// <summary>The DeepSeek API key: an environment variable (Railway Variables), or a user-secrets key of the same name.</summary>
+    public const string ApiKeyVariable = DeepSeek.ApiKeyVariable;
 
     /// <summary>A canary is a short explicit list, not a rollout system.</summary>
     public const int MaxCanaryChannels = 20;
@@ -117,11 +140,15 @@ public sealed class SummaryOptions
     /// <summary>Smallest id Discord can issue (timestamp bits above the 22 worker/process/increment bits).</summary>
     public const ulong MinSnowflake = 1UL << 22;
 
-    /// <summary>OpenCode Go's OpenAI-compatible endpoint; "chat/completions" is read relative to it.</summary>
-    public string BaseUrl { get; set; } = OpenCodeGo.DefaultBaseUrl;
+    /// <summary>
+    /// Compatibility only: the former endpoint setting. Requests always go to <see cref="DeepSeek.ChatCompletionsUri"/>; unset
+    /// or the official base URL is fine, the former OpenCode Go default is accepted with a warning, anything else closes the
+    /// AI path of /ozetle (the key is never sent there).
+    /// </summary>
+    public string? BaseUrl { get; set; }
 
-    /// <summary>The API model id (the <c>model</c> field, without the CLI's "opencode-go/" provider prefix).</summary>
-    public string Model { get; set; } = "deepseek-v4.1-flash";
+    /// <summary>Compatibility only: the former model setting (see <see cref="GroundedGeneratorModel"/>). Requests use <see cref="DeepSeek.Model"/>.</summary>
+    public string? Model { get; set; }
 
     /// <summary>
     /// The most member messages one summary reads (newest first when collecting, sent oldest → newest) — and, once the
@@ -167,21 +194,11 @@ public sealed class SummaryOptions
     public int MaxOutputTokens { get; set; } = 1200;
 
     /// <summary>
-    /// <c>reasoning_effort</c> (low, high or max) — sent only in thinking mode, i.e. when <see cref="DisableThinking"/> is false.
-    /// </summary>
-    public string ReasoningEffort { get; set; } = "low";
-
-    /// <summary>
-    /// True: <c>thinking: {"type": "disabled"}</c> and NO <c>reasoning_effort</c> (DeepSeek: effort is a thinking-mode setting).
-    /// False: <c>thinking: {"type": "enabled"}</c> plus <see cref="ReasoningEffort"/>. History (2026-09-29): "low" alone spent
-    /// the whole budget on hidden reasoning (900, 2500 tokens, no text); disabled + low together still did on some requests
-    /// (1200/1200, 2000/2000); disabled alone used 0 reasoning tokens, 757 answer tokens, 8.4 s, complete format.
+    /// The LEGACY request only. True (default): <c>thinking: {"type": "disabled"}</c>. False: <c>thinking: {"type": "enabled"}</c>
+    /// (no effort level is ever sent). The grounded generator and reviewer always run with thinking disabled. The API itself
+    /// defaults to thinking ON, so the value is always sent explicitly.
     /// </summary>
     public bool DisableThinking { get; set; } = true;
-
-    public double Temperature { get; set; } = 0.3;
-
-    public double TopP { get; set; } = 0.9;
 
     public TimeSpan RequestTimeout => TimeSpan.FromSeconds(RequestTimeoutSeconds);
     public TimeSpan UserCooldown => TimeSpan.FromSeconds(UserCooldownSeconds);
@@ -190,11 +207,6 @@ public sealed class SummaryOptions
     public IReadOnlyList<string> Validate()
     {
         var errors = new List<string>();
-        if (!Uri.TryCreate(BaseUrl, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(uri.UserInfo) ||
-            !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment) || !uri.AbsolutePath.EndsWith('/'))
-            errors.Add($"{Section}:BaseUrl must be an absolute https URL ending with '/', without credentials, query or fragment (got '{BaseUrl}')");
-        if (string.IsNullOrWhiteSpace(Model) || Model.Length > 100 || Model.Any(char.IsWhiteSpace))
-            errors.Add($"{Section}:Model must be a model id without spaces (got '{Model}')");
         if (MaxMessages is < 10 or > 200)
             errors.Add($"{Section}:MaxMessages must be 10-200 (got {MaxMessages})");
         if (MinMessages < 1 || MinMessages > MaxMessages)
@@ -209,30 +221,16 @@ public sealed class SummaryOptions
             errors.Add($"{Section}:RequestTimeoutSeconds must be 5-120 (got {RequestTimeoutSeconds})");
         if (MaxOutputTokens is < 200 or > 4000)
             errors.Add($"{Section}:MaxOutputTokens must be 200-4000 (got {MaxOutputTokens})");
-        if (ReasoningEffort is not ("low" or "high" or "max"))
-            errors.Add($"{Section}:ReasoningEffort must be low, high or max (got '{ReasoningEffort}')");
-        if (Temperature is < 0 or > 2 || double.IsNaN(Temperature))
-            errors.Add(string.Create(CultureInfo.InvariantCulture, $"{Section}:Temperature must be 0-2 (got {Temperature})"));
-        if (TopP is <= 0 or > 1 || double.IsNaN(TopP))
-            errors.Add(string.Create(CultureInfo.InvariantCulture, $"{Section}:TopP must be greater than 0 and at most 1 (got {TopP})"));
         if (!Enum.IsDefined(GenerationMode))
             errors.Add($"{Section}:GenerationMode must be Legacy or Grounded (got '{GenerationMode}')");
         if (GroundedMaxOutputTokens is < 500 or > 4000)
             errors.Add($"{Section}:GroundedMaxOutputTokens must be 500-4000 (got {GroundedMaxOutputTokens})");
-        foreach (var (name, model) in new[] { (nameof(GroundedGeneratorModel), GroundedGeneratorModel), (nameof(GroundedReviewerModel), GroundedReviewerModel) })
-        {
-            if (string.IsNullOrWhiteSpace(model) || model.Length > 100 || model.Any(char.IsWhiteSpace))
-                errors.Add($"{Section}:{name} must be a model id without spaces (got '{model}')");
-        }
-
         if (GroundedGeneratorTimeoutSeconds is < 5 or > 120)
             errors.Add($"{Section}:GroundedGeneratorTimeoutSeconds must be 5-120 (got {GroundedGeneratorTimeoutSeconds})");
         if (GroundedReviewerTimeoutSeconds is < 5 or > 120)
             errors.Add($"{Section}:GroundedReviewerTimeoutSeconds must be 5-120 (got {GroundedReviewerTimeoutSeconds})");
         if (GroundedCanaryChannelIds.Length > MaxCanaryChannels || GroundedCanaryChannelIds.Any(id => id is < MinSnowflake or > long.MaxValue))
             errors.Add($"{Section}:GroundedCanaryChannelIds must contain at most {MaxCanaryChannels} Discord channel or thread ids (got {string.Join(", ", GroundedCanaryChannelIds)})");
-        if (GroundedGeneratorReasoningEffort is not ("low" or "high" or "max"))
-            errors.Add($"{Section}:GroundedGeneratorReasoningEffort must be low, high or max (got '{GroundedGeneratorReasoningEffort}')");
         if (AllowedRoleIds.Any(id => id is < MinSnowflake or > long.MaxValue))
             errors.Add($"{Section}:AllowedRoleIds must contain Discord role ids only (got {string.Join(", ", AllowedRoleIds)})");
         return errors;

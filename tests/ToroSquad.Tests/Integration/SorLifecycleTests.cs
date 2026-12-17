@@ -223,7 +223,7 @@ public sealed class SorLifecycleTests
         var limited = await kit.AskAsync(SorKit.User(A), "Üç?");
         limited.Failures.Should().ContainSingle().Which.Detail.Should().Contain("40");
         kit.Ai.Requests.Should().HaveCount(3, "one request each, no retry, no other model");
-        kit.Ai.Requests.Select(r => r.Model).Distinct().Should().Equal("deepseek-v4.1-flash");
+        kit.Ai.Requests.Should().OnlyContain(r => !r.WebSearch && r.Thinking == AiThinking.Disabled, "short questions without a web signal");
 
         var paused = await kit.AskAsync(SorKit.User(A), "Dört?");
         paused.Refusals.Should().ContainSingle().Which.Should().Contain("istek sınırı");

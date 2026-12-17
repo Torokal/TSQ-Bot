@@ -22,8 +22,8 @@ public sealed class SummaryCanaryOptionsTests
         options.GenerationMode.Should().Be(SummaryGenerationMode.Legacy);
         (options.RequestTimeoutSeconds, options.GroundedGeneratorTimeoutSeconds, options.GroundedReviewerTimeoutSeconds).Should().Be((25, 35, 25));
         options.LongestRequestTimeout.Should().Be(TimeSpan.FromSeconds(35), "the HTTP client's backstop must not cut the generator short");
-        options.GroundedGenerator.Should().Be(new SummaryAiProfile("glm-5.3-flash", SummaryThinking.EffortOnly, "low", TimeSpan.FromSeconds(35)));
-        options.GroundedReviewer.Should().Be(new SummaryAiProfile("deepseek-v4.1-flash", SummaryThinking.Disabled, null, TimeSpan.FromSeconds(25)));
+        options.GroundedGenerator.Should().Be(new SummaryAiProfile("generator", TimeSpan.FromSeconds(35)));
+        options.GroundedReviewer.Should().Be(new SummaryAiProfile("reviewer", TimeSpan.FromSeconds(25)));
         options.ResolveGenerationMode(Channel).Should().Be(new SummaryModeDecision(SummaryGenerationMode.Legacy, SummaryModeSource.Legacy));
         options.Validate().Should().BeEmpty();
     }

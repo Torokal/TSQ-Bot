@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using Discord;
+using ToroSquad.Ai;
 using ToroSquad.Core;
 using ToroSquad.Core.Messaging;
 using ToroSquad.Core.Security;
@@ -45,18 +46,26 @@ public sealed class SorAdminOperations(SorConfigService config) : IAdminFormHand
 
         var options = config.Options;
         var limits = settings.Limits;
-        var recent = await config.UsageAsync(call.Actor, 1, CancellationToken.None);
-        var today = recent.Count > 0 ? recent[0] : null;
+        var today = await config.TodayAsync(call.Actor, CancellationToken.None);
+        string Source(string limit) => call.T(settings.IsOverridden(limit) ? "admin.sor.status.source_guild" : "admin.sor.status.source_default");
+        var counters = config.Status.Counters;
+        var last = config.Status.Last;
         var fields = new List<EmbedField>
         {
-            new(call.T("admin.sor.status.provider"), call.T(config.IsConfigured ? "admin.sor.status.key_set" : "admin.sor.status.key_missing", options.Model), false),
+            new(call.T("admin.sor.status.provider"), call.T(config.KeySet ? "admin.sor.status.key_set" : "admin.sor.status.key_missing", DeepSeek.Model,
+                options.DisableThinking ? "disabled" : "enabled") + (config.Provider.Supported ? "" : "\n" + call.T("admin.sor.status.unsupported", string.Join(", ", config.Provider.UnsupportedSettings))), false),
+            new(call.T("admin.sor.status.web"), call.T(options.WebSearchEnabled ? "admin.sor.status.web_on" : "admin.sor.status.web_off",
+                options.WebRequestTimeoutSeconds, options.RequestTimeoutSeconds, counters.WebRequests, counters.Requests, counters.Searches, counters.Citations), false),
             new(call.T("admin.sor.status.channels"), settings.AllowedChannels.Count == 0 ? call.T("admin.sor.status.everywhere") : string.Join(", ", settings.AllowedChannels.Select(AdminForms.Mention)), false),
             new(call.T("admin.sor.status.roles"), settings.AllowedRoles.Count == 0 ? call.T("admin.sor.status.everyone") : string.Join(", ", settings.AllowedRoles.Select(r => "<@&" + r.ToString(CultureInfo.InvariantCulture) + ">")), false),
-            new(call.T("admin.sor.status.limits"), call.T("admin.sor.status.limits_value", limits.UserCooldownSeconds, limits.UserDailyLimit, limits.GuildDailyLimit), false),
+            new(call.T("admin.sor.status.limits"), call.T("admin.sor.status.limits_value", limits.UserCooldownSeconds, limits.UserDailyLimit, limits.GuildDailyLimit,
+                Source(nameof(SorLimits.UserCooldownSeconds)), Source(nameof(SorLimits.UserDailyLimit)), Source(nameof(SorLimits.GuildDailyLimit)), options.MaxConcurrentRequests), false),
             new(call.T("admin.sor.status.context"), call.T("admin.sor.status.context_value", limits.MaxContextTurns, limits.IdleMinutes, limits.HistoryHours,
                 options.MaxMemoryItems, options.MaxMemoryItemLength, options.MaxMemoryItemsPerRequest), false),
             new(call.T("admin.sor.status.today"), today is null ? "0" : call.T("admin.sor.status.today_value", today.Requests, today.Completed,
                 today.ProviderFailures + today.Timeouts + today.ParseFailures + today.DeliveryFailures), false),
+            new(call.T("admin.sor.status.last"), last is null ? call.T("admin.sor.status.last_none")
+                : call.T("admin.sor.status.last_value", last.Outcome, last.Failure ?? "-", last.HttpStatus?.ToString(CultureInfo.InvariantCulture) ?? "-", last.Web ? "web" : "-", last.Trace ?? "-"), false),
         };
         await call.ReplyEmbedAsync(new MessageEmbed(call.T("admin.sor.status.title"), call.T("admin.sor.status.note"), null, fields, null, null, ToroInteractionModule.NeutralColor));
     }

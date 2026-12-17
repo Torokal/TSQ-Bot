@@ -416,7 +416,8 @@ invite link and no global command registration. The source code is public under 
   verified from the live `/models` list), `thinking: disabled` **without** `reasoning_effort`, temperature 0.3, top_p 0.9,
   `max_tokens` 1200, no tools, 25 s timeout, **no retry, no fallback model, no second pass**. Fresh random
   `x-opencode-session` per summary; honest User-Agent `TSQBot/<version> SummaryModule`. Key only from `OPENCODE_GO_API_KEY` (redacted); without it `/ozetle`
-  says "not configured" and nothing else is affected.
+  says "not configured" and nothing else is affected. _Superseded by the 2026-12-17 entry (official DeepSeek API,
+  `deepseek-flash`, `DEEPSEEK_API_KEY`); kept as history._
 - **IMPLEMENTED / TESTED_OFFLINE**: member-only transcript (bots incl. earlier summaries, webhooks, system events out),
   oldest → newest, newest 100, mention/role/channel/emoji/timestamp normalization, links → `[link: host]`, attachment and
   sticker placeholders, 1500-char message cap and 40k transcript cap (newest kept), delimiter/fake-line injection defused;
@@ -476,6 +477,9 @@ invite link and no global command registration. The source code is public under 
 
 ## TSQ Sor — AI questions, conversation memory, member identity (new, 2026-10-26, branch `feat/sor-module`)
 
+_Provider, limits and web lines below are superseded by the 2026-12-17 entry (direct DeepSeek API, automatic web research,
+new limits); kept as history._
+
 - `/sor soru:… [gizli] [yeni] [kisi]`, `/hafizam`, `/tsq-admin modul:sor` (status, limits, context, allow/remove channel and
   role, usage, doctor). Module `sor`, off by default; migration `SorModule` (8 additive `sor_*` tables). One request per
   question to the SAME OpenCode Go key/endpoint as TSQ Özet; Sor's own explicit profile starts equal to Özet's legacy one
@@ -492,6 +496,84 @@ invite link and no global command registration. The source code is public under 
   the benefit of any third party"; Go is described as designed for coding agents. A community bot (Sor, and Özet alike)
   needs the provider's written clarification or a suitable plan before live use — not only an owner decision. The Özet
   `401 authentication_error` entry below is a separate access issue.
+- _Superseded by the 2026-12-17 entry below:_ provider (OpenCode Go → official DeepSeek API), model, `x-opencode-session`,
+  default limits (10 s / 30 / 300 / concurrency 1) and "no web access" above describe the state before that change. The
+  OpenCode Terms of Use condition no longer applies to the new provider; DeepSeek's terms are handled there.
+
+## Direct DeepSeek API, automatic web research, new /sor limits (2026-12-17, branch `feature/discord-direct-deepseek`, local only)
+
+Status: **IMPLEMENTED + TESTED_OFFLINE** (scripted fakes only; no real DeepSeek request was made). Nothing is VERIFIED_LIVE.
+Local branch only: not merged to `main`, not pushed, no PR, not deployed. No migration (no schema change) and no
+Discord command sync (command shapes unchanged) are needed for it.
+
+- **Provider**: TSQ Sor and TSQ Özet no longer use OpenCode Go. Both call the official DeepSeek API directly —
+  `POST https://api.deepseek.com/chat/completions`, model `deepseek-flash`, `Authorization: Bearer <DEEPSEEK_API_KEY>`.
+  Every request sends `thinking: {"type":"disabled"}` (explicitly; the API defaults to thinking on), `safety_check:
+  {"level":"high"}`, `stream: false`, `max_tokens`; never temperature, top_p, reasoning_effort, tool_choice,
+  response_format, user ids or a session header. `x-opencode-session` and all OpenCode code are removed. Shared transport in
+  `src/ToroSquad.Ai` (`DeepSeek`, `DeepSeekChatClient`, `DeepSeekApiKey`): one send per call, no retry, no fallback model,
+  no redirects, no cookies, response capped at 512 KiB, honest User-Agent `TSQBot/<version> SorModule|SummaryModule
+  (+https://github.com/Torokal/TSQ-Bot)`; the key is attached only after the final URI is verified to be the official one.
+- **Secret**: `DEEPSEEK_API_KEY` (plain Railway variable, no prefix; `TOROSQUAD_DEEPSEEK_API_KEY` or Development
+  user-secrets also resolve), configuration only, one key for Sor and Özet. `OPENCODE_GO_API_KEY` is never read for
+  DeepSeek; it stays in the redaction list and can be deleted after the live check. Set with
+  `railway variable set DEEPSEEK_API_KEY --stdin --skip-deploys` (value via stdin only).
+- **Former settings** never fail startup: `Sor:BaseUrl`, `Sor:Model`, `Summary:BaseUrl`, `Summary:Model`,
+  `Summary:GroundedGeneratorModel`, `Summary:GroundedReviewerModel` are compatibility checks — unset/official = fine; known
+  former defaults (`https://opencode.ai/zen/go/v1/` ±slash, `deepseek-v4.1-flash`, `glm-5.3-flash`) map to the official
+  target with one warning naming the setting (never the value); any other value closes only that module's AI path (no
+  request, key never sent; `/bot status` and `islem:doctor` name the setting). `Temperature`, `TopP`, `ReasoningEffort`,
+  `Summary:GroundedGeneratorReasoningEffort` are accepted and ignored.
+- **TSQ Özet**: every profile uses `deepseek-flash`, thinking disabled, never web search — Legacy 1200 tokens / 25 s;
+  Grounded generator 2000 / 35 s and reviewer 2000 / 25 s (same model, two tasks). `Summary:DisableThinking=false` may
+  enable thinking for the Legacy request only. Published summaries carry `-# Yapay zekâ tarafından oluşturuldu; hata
+  içerebilir.` directly under the title (display only; the title stays first so earlier-summary detection still works).
+  New member texts for insufficient balance (402) and content-review refusal (400 "Content Exists Risk" / `content_filter`);
+  an incomplete answer is treated like an empty one. The health generation line shows mode, canary count and the one model.
+  Production mode stays Legacy.
+- **TSQ Sor limits**: guild 1000/day (was 300), member 50/day (was 30), cooldown 5 s (was 10), concurrency 5 across all
+  guilds (was 1; a 6th is refused at once — no request, no quota), timeouts 25 s normal / 45 s web, `Sor:WebSearchEnabled`
+  = true. Bounds unchanged. Stored per-guild limits are kept; an invalid stored combination is only narrowed, never widened
+  to the new defaults; admin status shows "sunucu ayarı"/"varsayılan" per limit. One interaction = one request = one quota
+  unit. Quota day = guild time zone, reset at local midnight; unfinished requests are closed 45 s + 2 min after start.
+- **Automatic web research (Sor)**: the application decides per question (`SorWebPolicy`, Turkish + English signals:
+  prices/rates, scores, patches/versions/news/release dates/meta, "güncel/bugün/latest…", a recent year, explicit
+  "araştır/search"); never for `kisi`/member questions, mentions, links, secrets, memory intents, personal questions,
+  greetings, math or plain general knowledge. Short follow-ups are searched with the previous web question. Only
+  DeepSeek's `deepseek_web_search` tool, no options, no tool_choice, no `deepseek_read_url`, no second call, thinking
+  disabled. The web request carries only a dated web system prompt and the (defused) question, plus where relevant the
+  previous web question, a fixed answer-length sentence and — for a first-person build question — topic NAMES extracted
+  from the member's own game notes (never the note) — never history, names, ids, other notes or other members. Web answers
+  propose no memory; model-written links are removed.
+- **Sources**: shown only for a `url_citation` (code-point ranges) on a URL from a completed search of the same request,
+  inside the visible answer and outside code blocks, public HTTPS only (no IP, local/internal hosts, user info, explicit
+  port, secret/signed query parameters, > 300 chars); at most 3, numbered ¹²³, as an embed field "🌐 Kaynaklar". History
+  stores the clean answer only. A fresh-data question without a verified source shows ONLY the controlled reply "Güncel
+  bilgiyi şu an doğrulayamadım." (the model's unverified claim is neither shown nor stored). Every /sor footer carries "🤖 Yapay zekâ tarafından oluşturuldu; hata içerebilir."; the first-use note
+  says only the general topic is searched.
+- **Admin screens**: status shows "DeepSeek resmî API", model, key Tanımlı/Tanımsız, thinking, web on/off + timeouts +
+  since-start counters, limits with source, concurrency, TODAY's usage in the guild time zone (bug fixed: it showed the
+  latest stored day), last outcome/class/HTTP/trace. Doctor checks key, fixed endpoint or unsupported setting,
+  model/thinking/tokens/timeout/content review, web, former/ignored settings, storage — no request to the AI service or
+  the internet. New Sor failure texts for balance (402), content refusal and incomplete ("kullanılamadı"); new capacity
+  text "TSQ Sor şu anda yoğun: …".
+- **Logs**: ids, categories, counts and timings only (web flag + reason code, failure, HTTP, short provider code, finish,
+  latency, input/cached/output/reasoning/safety tokens, searches, server tool counts, citations, sources shown). Never the
+  question, answer, search queries, URLs, provider messages, `reasoning_content`, refusal detail, bodies or the key.
+- **DeepSeek terms**: §8.1 AI-output disclosure (the notices above); §3.3 end-user information on personal-data processing
+  ([PRIVACY_AND_DATA.md](PRIVACY_AND_DATA.md)). Web tool calls are not billed separately since 2026-11-18 (search results
+  count as input tokens).
+- **Technical acceptance pass (same day, still local)**: four real gaps fixed — (1) the web request carried the raw game
+  note (now `SorWebTopic` extracts proper-name topics only; several games → "Hangi oyun ve build için soruyorsun?" without a
+  request, quota slot released); (2) the web decision missed 10 of the owner's 18 expected-web questions (now signal
+  families: now, latest, price/sale, score, ranking, status, schedule, affiliation, year; meta/research as topic);
+  (3) contact data (phone, e-mail, IBAN, address), private conversations and profiles did not block the tool (now they do);
+  (4) an unverified current claim was shown under a notice (now only the controlled reply). Also: sources whose citation
+  falls in the cut tail are not listed; a `webOutcome` log code separates offered / searched / failed / no source / sourced.
+  Tests read the serialized HTTP body through the real `DeepSeekChatClient` over a scripted handler (`SorWebHttpTests`).
+- **Rollback**: web only → `TOROSQUAD_Sor__WebSearchEnabled=false` + redeploy/restart (answers and memory keep working);
+  full → redeploy the previous `main` build (needs `OPENCODE_GO_API_KEY` again). Live-readiness steps (key, deploy, smoke
+  test, first-day watch, member announcement): [sor/TSQ_SOR.md](sor/TSQ_SOR.md) → "Canlıya hazırlık".
 
 ## TSQ Ajanda — /ajanda, /gundem (new, 2026-10-28)
 
