@@ -189,5 +189,6 @@
   "admin.sor.doctor.web_on": "Automatic web research on ({0} s timeout; DeepSeek's own search tool only)",
   "admin.sor.doctor.web_off": "Automatic web research off",
   "admin.sor.doctor.legacy": "Former or ignored settings (can be removed): {0}",
-  "sor.health.provider_unsupported": "Unsupported provider setting ({0}); /sor's AI path is closed. Remove the setting."
+  "sor.health.provider_unsupported": "Unsupported provider setting ({0}); /sor's AI path is closed. Remove the setting.",
+  "sor.web.which_game": "Which game and build do you mean? Your memory has more than one game; name the game and the build in your question and I can look up current information."
 }

@@ -30,7 +30,7 @@ public sealed partial class SummaryFlowTests
     private static string RecordsBlock(string user) => Regex.Match(user, "<records>\n(.*?)\n</records>", RegexOptions.Singleline).Groups[1].Value;
 
     [Fact]
-    public async Task The_generator_and_the_reviewer_are_two_requests_with_their_own_models_and_shapes_over_the_same_records()
+    public async Task The_generator_and_the_reviewer_are_two_requests_of_the_same_model_with_their_own_profiles_and_shapes_over_the_same_records()
     {
         var world = PipelineWorld(_ => Ok(GroundedJson()), _ => Ok(GroundedJson()));
 

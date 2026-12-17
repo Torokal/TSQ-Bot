@@ -66,21 +66,45 @@ public sealed class SorWebFlowTests
     }
 
     [Fact]
-    public async Task A_web_answer_never_proposes_memory_and_a_fresh_question_without_a_source_says_so()
+    public async Task A_web_answer_never_proposes_memory_and_a_fresh_question_without_a_source_shows_only_the_controlled_reply()
     {
         await using var kit = await SorKit.CreateAsync();
         kit.Ai.AnswerWeb("Kur yaklaşık 40 TL civarında.\n<<<HAFIZA>>>\n" + Memory(Add("ilgi", "Döviz ile ilgileniyor.", "Dolar bugün")), AiWebEvidence.None);
 
         var result = await kit.AskAsync(SorKit.User(A), "Dolar bugün kaç TL?");
 
-        result.Delivered.Single().Notice.Should().Be("Güncel bilgiyi şu an doğrulayamadım.");
+        result.Delivered.Single().Parts.Should().Equal("Güncel bilgiyi şu an doğrulayamadım.");
+        result.Delivered.Single().Notice.Should().BeNull();
         result.Delivered.Single().Sources.Should().BeEmpty();
         result.Footers.Should().BeEmpty();
+        (await TurnsAsync(kit, A)).Single().Answer.Should().Be("Güncel bilgiyi şu an doğrulayamadım.", "the unverified claim is never history");
         (await NotesAsync(kit, A)).Should().BeEmpty("the web path drops memory proposals");
     }
 
     [Fact]
-    public async Task Members_mentions_and_private_questions_stay_offline_and_a_switch_turns_the_web_off()
+    public async Task A_game_note_deleted_or_memory_switched_off_during_a_web_request_stops_the_answer()
+    {
+        await using var kit = await SorKit.CreateAsync();
+        var id = await SeedNoteAsync(kit, A, "Path of Exile 2'de Permafrost Tactician oynuyor.", SorMemoryScope.Channel, SorKit.Channel);
+        var stamp = (await NotesAsync(kit, A)).Single().Stamp;
+        kit.Ai.AnswerWeb("Tactician bu yamada nerf yedi.", AiWebEvidence.None);
+        kit.Ai.During = () => kit.MemoryAsync(m => m.DeleteAsync(SorKit.User(A), id, stamp, CancellationToken.None));
+
+        var result = await kit.AskAsync(SorKit.User(A), "Benim build nerf yedi mi?");
+
+        kit.Ai.Requests.Single().WebSearch.Should().BeTrue();
+        kit.Ai.Requests.Single().Messages[1].Content.Should().Contain("Path of Exile 2, Permafrost Tactician");
+        result.Delivered.Should().BeEmpty("the topic came from a note deleted meanwhile");
+        (await TurnsAsync(kit, A)).Should().BeEmpty();
+        (await NotesAsync(kit, A)).Should().BeEmpty();
+
+        // The deleted note never comes back in a later web question.
+        await kit.AskAsync(SorKit.User(A), "Benim build nerf yedi mi?");
+        kit.Ai.Requests[^1].Messages[1].Content.Should().NotContain("Path of Exile 2").And.NotContain("Oyun bağlamı");
+    }
+
+    [Fact]
+    public async Task Members_mentions_greetings_and_memory_requests_stay_offline_and_a_switch_turns_the_web_off()
     {
         await using var kit = await SorKit.CreateAsync();
         await kit.AskAsync(kit.Ask(SorKit.User(A), "Mert'in bugünkü maçı kaç kaç bitti?", about: new SorPerson(B, "Mert", false)));

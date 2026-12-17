@@ -189,5 +189,6 @@
   "admin.sor.doctor.web_on": "Otomatik web araştırması açık ({0} sn zaman aşımı; yalnız DeepSeek'in kendi arama aracı)",
   "admin.sor.doctor.web_off": "Otomatik web araştırması kapalı",
   "admin.sor.doctor.legacy": "Eski veya etkisiz ayarlar (kaldırılabilir): {0}",
-  "sor.health.provider_unsupported": "Desteklenmeyen sağlayıcı ayarı ({0}); /sor'un yapay zekâ yolu kapalı. Ayarı kaldırın."
+  "sor.health.provider_unsupported": "Desteklenmeyen sağlayıcı ayarı ({0}); /sor'un yapay zekâ yolu kapalı. Ayarı kaldırın.",
+  "sor.web.which_game": "Hangi oyun ve build için soruyorsun? Hafızanda birden fazla oyun var; oyunu ve build adını soruna yazarsan güncel bilgiye bakabilirim."
 }

@@ -7,7 +7,10 @@ using ToroSquad.Modules.Sor.Domain;
 namespace ToroSquad.Modules.Sor.Application;
 
 /// <summary>The messages of one request and the notes that actually went into them (for the version check).</summary>
-public sealed record SorPromptBuild(IReadOnlyList<AiMessage> Messages, IReadOnlyList<SorNote> UsedNotes, int EstimatedTokens, int TurnsUsed);
+/// <paramref name="NeedsClarification"/>: a web question whose game is ambiguous (the member's notes name several) — no request
+/// is sent; the member is asked which game and build they mean.
+public sealed record SorPromptBuild(IReadOnlyList<AiMessage> Messages, IReadOnlyList<SorNote> UsedNotes, int EstimatedTokens, int TurnsUsed,
+    bool NeedsClarification = false);
 
 /// <summary>
 /// The /sor prompt, in one place. The system message is a constant: no member text, name or note ever reaches it. Earlier
@@ -124,10 +127,12 @@ public static class SorPrompt
 
     /// <summary>
     /// The web request: the web system message and ONE user message with the question (mentions already replaced, made
-    /// inert), the previous web question for a follow-up, an answer-length preference that names no one, and — for a
-    /// first-person build question — the member's own game notes. Never history, names, ids, other notes or the other member.
+    /// inert), the previous question for a follow-up (it passed the same privacy checks), a fixed answer-length sentence that
+    /// names no one, and — for a first-person build question without its own game — topic NAMES extracted from the member's own
+    /// game notes (<see cref="SorWebTopic"/>; never the note itself). Never history, names, ids, other notes or the other member.
+    /// <paramref name="askerName"/> is only used to keep the asker's name out of the extracted topics.
     /// </summary>
-    public static SorPromptBuild BuildWeb(string question, string? previousQuestion, SorContext context, DateOnly today)
+    public static SorPromptBuild BuildWeb(string question, string? previousQuestion, SorContext context, DateOnly today, string askerName)
     {
         var b = new StringBuilder();
         var used = new List<SorNote>();
@@ -135,8 +140,11 @@ public static class SorPrompt
             b.Append("<onceki_soru>\n").Append(SorText.Inert(previousQuestion)).Append("\n</onceki_soru>\n");
         if (StylePreference(context, used) is { } style)
             b.Append(style).Append('\n');
-        if (GameContext(context, question, used) is { } game)
-            b.Append(game).Append('\n');
+        var game = GameContext(context, question, askerName, used);
+        if (game.NeedsClarification)
+            return new SorPromptBuild([], used, 0, 0, NeedsClarification: true);
+        if (game.Topics.Count > 0)
+            b.Append("Oyun bağlamı (üyenin oyun notundan çıkarılan konu adları): ").Append(string.Join(", ", game.Topics.Select(SorText.Inert))).Append('\n');
         b.Append("<soru>\n").Append(SorText.Inert(question)).Append("\n</soru>");
         var messages = new List<AiMessage>
         {
@@ -170,25 +178,19 @@ public static class SorPrompt
     }
 
     /// <summary>
-    /// For a first-person build/setup question without a named game ("buildimi nasıl geliştiririm?"), the member's own game
-    /// notes as search topic — only notes without digits sequences, @ or links, single line, at most two.
+    /// For a first-person build/setup question ("Benim build nerf yedi mi?"), the topic names of the member's own game notes
+    /// (<see cref="SorWebTopic.Choose"/>). The notes that gave a topic are recorded as used, so deleting or changing one stops
+    /// the answer before delivery.
     /// </summary>
-    private static string? GameContext(SorContext context, string question, List<SorNote> used)
+    private static SorGameTopic GameContext(SorContext context, string question, string askerName, List<SorNote> used)
     {
         if (!context.AskerMemory || !SorWebPolicy.FirstPersonBuild(question))
-            return null;
-        var games = context.AskerNotes.Where(n => n.Kind == SorMemoryKind.Game)
-            .Select(n => (Note: n, Text: SorText.Inert(n.Text).Replace('\n', ' ').Trim()))
-            .Where(g => IsGameTitleWithNumber(g.Text))
-            .Take(2).ToList();
-        used.AddRange(games.Select(g => g.Note));
-        return games.Count == 0 ? null : "Oyun bağlamı (üyenin kendi notu, kişisel bilgi içermez): " + string.Join("; ", games.Select(g => g.Text));
+            return SorGameTopic.None;
+        var notes = context.AskerNotes.Where(n => n.Kind == SorMemoryKind.Game).ToList();
+        var choice = SorWebTopic.Choose(question, notes.Select(n => n.Text).ToList(), [askerName]);
+        used.AddRange(choice.NoteIndexes.Select(i => notes[i]));
+        return choice;
     }
-
-    /// <summary>A game title may carry a small number ("Path of Exile 2"); a long digit run (an id, a phone number) may not.</summary>
-    private static bool IsGameTitleWithNumber(string text) =>
-        text.Length is > 0 and <= 120 && !text.Contains('@', StringComparison.Ordinal) && !text.Contains("http", StringComparison.OrdinalIgnoreCase) &&
-        !Regex.IsMatch(text, @"\d{3,}");
 
     private static List<AiMessage> Messages(SorContext context, SorAsk ask, string question, IReadOnlyList<SorHistoryTurn> turns,
         IReadOnlyList<SorNote> own, IReadOnlyList<SorNote> other)

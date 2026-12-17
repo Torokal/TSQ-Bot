@@ -147,7 +147,7 @@ public sealed class SorService(
             var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(clock.GetUtcNow(), ask.Zone).DateTime);
             var previous = context.Turns.Count > 0 ? context.Turns[^1].Question : null;
             web = settings.WebSearchEnabled ? SorWebPolicy.Decide(question, ask.About is not null, previous, today.Year) : SorWebDecision.No("disabled");
-            prompt = web.UseWeb ? SorPrompt.BuildWeb(question, web.FollowUp ? previous : null, context, today) : SorPrompt.Build(context, ask, question, settings);
+            prompt = web.UseWeb ? SorPrompt.BuildWeb(question, web.FollowUp ? previous : null, context, today, ask.AskerName) : SorPrompt.Build(context, ask, question, settings);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -155,6 +155,16 @@ public sealed class SorService(
             logger.LogError(ex, "Sor [{Trace}] database error before the AI request (guild {Guild})", trace, ask.Actor.GuildId);
             await TryAsync(() => store.ReleaseAsync(requestId, ct));
             await Finish(ask, responder, "database", null, trace, L("sor.neutral_failure", []), L("sor.internal", [trace]));
+            return;
+        }
+
+        if (prompt.NeedsClarification)
+        {
+            // The member's notes name several games and the question none: ask, never guess — no request, no quota used.
+            await TryAsync(() => store.ReleaseAsync(requestId, ct));
+            logger.LogInformation("Sor: web question needs its game named first, no AI request (guild {Guild})", ask.Actor.GuildId);
+            status.Record(new SorLastRun(clock.GetUtcNow(), "clarify", null, null, null, true));
+            await TryAsync(() => responder.FailAsync(L("sor.web.which_game", []), L("sor.web.which_game", [])));
             return;
         }
 
@@ -171,7 +181,7 @@ public sealed class SorService(
             var stage = result.Failure == AiFailure.Timeout ? SorFailureStage.Timeout
                 : result.Failure is AiFailure.InvalidResponse or AiFailure.EmptyOutput or AiFailure.Incomplete ? SorFailureStage.Parse
                 : SorFailureStage.Provider;
-            Log(ask, trace, stage.ToString(), result, web, 0);
+            Log(ask, trace, stage.ToString(), result, web, SorCitations.Outcome(web.UseWeb, result.WebEvidence, 0), 0);
             await TryAsync(() => store.MarkFailedAsync(requestId, stage, result.Failure.ToString(), result.Usage, trace, ct));
             await Finish(ask, responder, stage.ToString(), result, trace, L("sor.neutral_failure", []), ProviderText(result, trace, L), web.UseWeb);
             return;
@@ -183,17 +193,29 @@ public sealed class SorService(
         if (!parsed.IsValid)
         {
             var trace = TraceCodes.New();
-            Log(ask, trace, "Parse:" + parsed.Problem, result, web, 0);
+            Log(ask, trace, "Parse:" + parsed.Problem, result, web, SorCitations.Outcome(web.UseWeb, result.WebEvidence, 0), 0);
             await TryAsync(() => store.MarkFailedAsync(requestId, SorFailureStage.Parse, parsed.Problem.ToString(), result.Usage, trace, ct));
             await Finish(ask, responder, "parse", result, trace, L("sor.neutral_failure", []),
                 L(parsed.Problem == SorAnswerProblem.Truncated ? "sor.truncated" : "sor.unusable", [trace]), web.UseWeb);
             return;
         }
 
+        // What Discord will show: the split parts, and only the sources whose marker survived the split.
+        var shownParts = SorText.Split(parsed.Answer);
+        var sources = webAnswer is null ? [] : SorCitations.Shown(webAnswer.Sources, shownParts);
+        var webOutcome = SorCitations.Outcome(web.UseWeb, result.WebEvidence, sources.Count);
+
         // History keeps the clean answer only (no markers, no links); a web answer never proposes memory.
         var cleanAnswer = webAnswer is null ? parsed.Answer : SorCitations.RemoveMarkers(parsed.Answer).Trim();
         var candidates = webAnswer is null ? parsed.Candidates : [];
-        var sources = webAnswer?.Sources ?? [];
+        if (web.UseWeb && web.RequiresFresh && webOutcome != SorWebOutcome.Sourced)
+        {
+            // A current-data question without a verified source: the model's claim is neither shown nor kept as history.
+            cleanAnswer = L("sor.web.unverified", []);
+            shownParts = [cleanAnswer];
+            sources = [];
+        }
+
         try
         {
             await store.SaveGeneratedAsync(requestId, context.ConversationId, cleanAnswer, candidates, snapshot, result.Usage, ct);
@@ -211,7 +233,7 @@ public sealed class SorService(
         if (!await StillAllowedAsync(ask, store, snapshot, ct))
         {
             var trace = TraceCodes.New();
-            Log(ask, trace, "Stale", result, web, sources.Count);
+            Log(ask, trace, "Stale", result, web, webOutcome, sources.Count);
             await TryAsync(() => store.MarkFailedAsync(requestId, SorFailureStage.Stale, null, result.Usage, trace, ct));
             await Finish(ask, responder, "stale", result, trace, L("sor.neutral_failure", []), L("sor.stale", []), web.UseWeb);
             return;
@@ -220,9 +242,7 @@ public sealed class SorService(
         var notices = new List<string>();
         if (context.PreviousTopicClosed)
             notices.Add(L("sor.previous_closed", []));
-        if (web.UseWeb && web.RequiresFresh && sources.Count == 0)
-            notices.Add(L("sor.web.unverified", []));
-        var parts = SorText.Split(parsed.Answer).Select(SorCitations.Render).ToList();
+        var parts = shownParts.Select(SorCitations.Render).ToList();
         var reply = new SorReply(parts, SorText.Excerpt(question), context.ConversationId, ask.Actor.UserId.Value, ask.IsPrivate,
             notices.Count == 0 ? null : string.Join(" · ", notices), sources, L("sor.ai_disclosure", []), L("sor.web.sources", []));
         var delivery = await responder.DeliverAsync(reply);
@@ -230,7 +250,7 @@ public sealed class SorService(
         {
             // Never generated again: an undelivered answer is not history, and its proposals are dropped.
             var trace = TraceCodes.New();
-            Log(ask, trace, "Delivery:" + delivery, result, web, sources.Count);
+            Log(ask, trace, "Delivery:" + delivery, result, web, webOutcome, sources.Count);
             await TryAsync(() => store.MarkFailedAsync(requestId, delivery == SorDelivery.Unknown ? SorFailureStage.Unknown : SorFailureStage.Delivery,
                 delivery.ToString(), result.Usage, trace, ct));
             status.Record(new SorLastRun(clock.GetUtcNow(), "delivery", delivery.ToString(), null, trace, web.UseWeb));
@@ -243,7 +263,7 @@ public sealed class SorService(
 
         var otherNames = context.Other is { } other ? [other.DisplayName] : Array.Empty<string>();
         var (saved, memory) = await FinalizeWithReconcileAsync(ask, requestId, question, otherNames, limits, reservation.ShowNotice, ct);
-        Log(ask, null, saved ? "Completed" : "CompletedNotSaved", result, web, sources.Count);
+        Log(ask, null, saved ? "Completed" : "CompletedNotSaved", result, web, webOutcome, sources.Count);
         status.Record(new SorLastRun(clock.GetUtcNow(), "completed", null, result.HttpStatus, null, web.UseWeb));
         if (!saved)
             return;
@@ -298,12 +318,12 @@ public sealed class SorService(
     }
 
     /// <summary>Ids, categories, counts and timings only — never the question, answer, search queries, URLs or provider messages.</summary>
-    private void Log(SorAsk ask, string? trace, string outcome, AiChatResult result, SorWebDecision web, int sourcesShown)
+    private void Log(SorAsk ask, string? trace, string outcome, AiChatResult result, SorWebDecision web, SorWebOutcome webOutcome, int sourcesShown)
     {
         var evidence = result.WebEvidence;
         logger.LogInformation(
-            "Sor [{Trace}] {Outcome} guild={Guild} private={Private} web={Web} webReason={WebReason} failure={Failure} http={Status} provider={ProviderError} finish={Finish} latencyMs={Latency} in={In} cached={Cached} out={Out} reasoning={Reasoning} safety={Safety} searches={Searches} failedSearches={FailedSearches} toolSearch={ToolSearch} toolFetch={ToolFetch} citations={Citations} sources={Sources}",
-            trace ?? "-", outcome, ask.Actor.GuildId, ask.IsPrivate, web.UseWeb, web.Reason, result.Failure, result.HttpStatus, result.ProviderError ?? "-", result.FinishReason ?? "-",
+            "Sor [{Trace}] {Outcome} guild={Guild} private={Private} web={Web} webReason={WebReason} webOutcome={WebOutcome} failure={Failure} http={Status} provider={ProviderError} finish={Finish} latencyMs={Latency} in={In} cached={Cached} out={Out} reasoning={Reasoning} safety={Safety} searches={Searches} failedSearches={FailedSearches} toolSearch={ToolSearch} toolFetch={ToolFetch} citations={Citations} sources={Sources}",
+            trace ?? "-", outcome, ask.Actor.GuildId, ask.IsPrivate, web.UseWeb, web.Reason, SorCitations.Code(webOutcome), result.Failure, result.HttpStatus, result.ProviderError ?? "-", result.FinishReason ?? "-",
             (int)result.Latency.TotalMilliseconds, result.Usage.InputTokens, result.Usage.CachedInputTokens, result.Usage.OutputTokens, result.Usage.ReasoningTokens,
             result.Usage.SafetyTokens, evidence.CompletedSearches.Count, evidence.FailedSearches, result.Usage.Searches, result.Usage.Fetches, evidence.Citations.Count, sourcesShown);
     }

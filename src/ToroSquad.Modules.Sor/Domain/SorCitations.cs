@@ -17,6 +17,22 @@ public sealed record SorSource(int Number, string Url, string Domain);
 public sealed record SorWebAnswer(string Marked, string Clean, IReadOnlyList<SorSource> Sources);
 
 /// <summary>
+/// What happened to the web in one /sor answer — five separate cases, never merged: the tool was not offered; offered but
+/// the model ran no search; searches were attempted and none completed; searches completed but no usable (cited, completed,
+/// public, shown) source remained; or at least one verified source is shown. Only <see cref="Sourced"/> counts as a
+/// web-backed answer: "I searched", a URL in the text, the tool in the request, a usage counter, a matching title or a URL
+/// in <c>sources[]</c> alone prove nothing.
+/// </summary>
+public enum SorWebOutcome
+{
+    NotOffered = 0,
+    OfferedUnused = 1,
+    SearchFailed = 2,
+    NoUsableSource = 3,
+    Sourced = 4,
+}
+
+/// <summary>
 /// Citations of a DeepSeek web answer, verified by the application. A source is shown only when ALL hold:
 /// <list type="bullet">
 /// <item>an <c>url_citation</c> annotation names it, with a range (Unicode code points, end exclusive) that lies inside the
@@ -76,6 +92,29 @@ public static partial class SorCitations
         var withoutLinks = StripLinks(marked.ToString());
         return new SorWebAnswer(withoutLinks, RemoveMarkers(withoutLinks), sources);
     }
+
+    /// <summary>The sources whose marker is still in the parts Discord will show (a cut tail takes its citations with it).</summary>
+    public static IReadOnlyList<SorSource> Shown(IReadOnlyList<SorSource> sources, IReadOnlyList<string> parts) =>
+        sources.Where(s => parts.Any(p => p.Contains((char)(MarkerBase + s.Number), StringComparison.Ordinal))).ToList();
+
+    /// <summary>The web outcome of one answer (see <see cref="SorWebOutcome"/>) from the provider's evidence and the sources shown.</summary>
+    public static SorWebOutcome Outcome(bool offered, AiWebEvidence evidence, int sourcesShown) =>
+        !offered ? SorWebOutcome.NotOffered
+        : sourcesShown > 0 ? SorWebOutcome.Sourced
+        : evidence.CompletedSearches.Count > 0 ? SorWebOutcome.NoUsableSource
+        : evidence.FailedSearches > 0 ? SorWebOutcome.SearchFailed
+        : SorWebOutcome.OfferedUnused;
+
+    /// <summary>The fixed log code of an outcome.</summary>
+    public static string Code(SorWebOutcome outcome) => outcome switch
+    {
+        SorWebOutcome.NotOffered => "not_offered",
+        SorWebOutcome.OfferedUnused => "offered_unused",
+        SorWebOutcome.SearchFailed => "search_failed",
+        SorWebOutcome.NoUsableSource => "no_source",
+        SorWebOutcome.Sourced => "sourced",
+        _ => "unknown",
+    };
 
     /// <summary>Markers to superscripts (¹²³); adjacent duplicates collapse.</summary>
     public static string Render(string part)
