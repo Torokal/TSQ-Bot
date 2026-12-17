@@ -542,13 +542,14 @@ Discord command sync (command shapes unchanged) are needed for it.
   greetings, math or plain general knowledge. Short follow-ups are searched with the previous web question. Only
   DeepSeek's `deepseek_web_search` tool, no options, no tool_choice, no `deepseek_read_url`, no second call, thinking
   disabled. The web request carries only a dated web system prompt and the (defused) question, plus where relevant the
-  previous web question, a fixed answer-length sentence and the member's own game notes for a first-person build question —
-  never history, names, ids, other notes or other members. Web answers propose no memory; model-written links are removed.
+  previous web question, a fixed answer-length sentence and — for a first-person build question — topic NAMES extracted
+  from the member's own game notes (never the note) — never history, names, ids, other notes or other members. Web answers
+  propose no memory; model-written links are removed.
 - **Sources**: shown only for a `url_citation` (code-point ranges) on a URL from a completed search of the same request,
   inside the visible answer and outside code blocks, public HTTPS only (no IP, local/internal hosts, user info, explicit
   port, secret/signed query parameters, > 300 chars); at most 3, numbered ¹²³, as an embed field "🌐 Kaynaklar". History
-  stores the clean answer only. A fresh-data question without a verified source shows "Güncel bilgiyi şu an
-  doğrulayamadım." Every /sor footer carries "🤖 Yapay zekâ tarafından oluşturuldu; hata içerebilir."; the first-use note
+  stores the clean answer only. A fresh-data question without a verified source shows ONLY the controlled reply "Güncel
+  bilgiyi şu an doğrulayamadım." (the model's unverified claim is neither shown nor stored). Every /sor footer carries "🤖 Yapay zekâ tarafından oluşturuldu; hata içerebilir."; the first-use note
   says only the general topic is searched.
 - **Admin screens**: status shows "DeepSeek resmî API", model, key Tanımlı/Tanımsız, thinking, web on/off + timeouts +
   since-start counters, limits with source, concurrency, TODAY's usage in the guild time zone (bug fixed: it showed the
@@ -562,6 +563,14 @@ Discord command sync (command shapes unchanged) are needed for it.
 - **DeepSeek terms**: §8.1 AI-output disclosure (the notices above); §3.3 end-user information on personal-data processing
   ([PRIVACY_AND_DATA.md](PRIVACY_AND_DATA.md)). Web tool calls are not billed separately since 2026-11-18 (search results
   count as input tokens).
+- **Technical acceptance pass (same day, still local)**: four real gaps fixed — (1) the web request carried the raw game
+  note (now `SorWebTopic` extracts proper-name topics only; several games → "Hangi oyun ve build için soruyorsun?" without a
+  request, quota slot released); (2) the web decision missed 10 of the owner's 18 expected-web questions (now signal
+  families: now, latest, price/sale, score, ranking, status, schedule, affiliation, year; meta/research as topic);
+  (3) contact data (phone, e-mail, IBAN, address), private conversations and profiles did not block the tool (now they do);
+  (4) an unverified current claim was shown under a notice (now only the controlled reply). Also: sources whose citation
+  falls in the cut tail are not listed; a `webOutcome` log code separates offered / searched / failed / no source / sourced.
+  Tests read the serialized HTTP body through the real `DeepSeekChatClient` over a scripted handler (`SorWebHttpTests`).
 - **Rollback**: web only → `TOROSQUAD_Sor__WebSearchEnabled=false` + redeploy/restart (answers and memory keep working);
   full → redeploy the previous `main` build (needs `OPENCODE_GO_API_KEY` again). Live-readiness steps (key, deploy, smoke
   test, first-day watch, member announcement): [sor/TSQ_SOR.md](sor/TSQ_SOR.md) → "Canlıya hazırlık".

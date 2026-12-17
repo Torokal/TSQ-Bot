@@ -32,9 +32,11 @@ kullanıcıyı kişisel verilerin işlenmesi hakkında bilgilendirir.
 hangi soruda web'e çıkılacağına model değil uygulama karar verir; arama **DeepSeek'in kendi arama aracıyla, DeepSeek
 içinde** yapılır (bot başka bir arama servisine bağlanmaz, sayfa indirmez). Web isteği yalnızca bugünün tarihini, soruyu
 (etiketler etkisizleştirilmiş), gerekirse bir önceki web sorusunu, cevap uzunluğuna dair sabit bir cümleyi ve birinci tekil
-bir build sorusunda üyenin kendi oyun notlarını (rakam dizisi, @ ve link olmadan) taşır. **Asla gönderilmez**: sohbet
+bir build sorusunda üyenin kendi oyun notlarından **yalnızca çıkarılan oyun/build adlarını** (ör. "Path of Exile 2,
+Permafrost Tactician"; notun kendisi, ad, alışkanlık veya arkadaş bilgisi değil) taşır. **Asla gönderilmez**: ham not, sohbet
 geçmişi, görünen adlar, Discord ID'leri, diğer notlar, başka bir üye. Bir üye hakkındaki (`kisi`/etiketli), link, gizli bilgi
-(şifre, token, IBAN…), hafıza veya kişisel soru içeren sorular hiç web'e çıkmaz. Gösterilen kaynaklar yalnızca aramanın
+(şifre, token, IBAN…), iletişim bilgisi (e-posta, telefon, adres), özel konuşma/DM/profil, hafıza veya kişisel soru içeren
+sorulara web aracı hiç sunulmaz. Aracın sunulduğu soruda da arama yapıp yapmamaya DeepSeek karar verir. Gösterilen kaynaklar yalnızca aramanın
 gerçekten döndürdüğü, herkese açık HTTPS adresleridir; sohbet geçmişine ve kayda kaynaksız temiz cevap yazılır. İlk
 kullanımda üyeye yalnızca sorunun genel konusunun web'de arandığı söylenir.
 

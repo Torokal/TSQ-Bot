@@ -248,50 +248,103 @@ aşamaz). Yönetici durum ekranı her sınır için değerin "sunucu ayarı" mı
 
 ## Otomatik web araştırması
 
-`Sor:WebSearchEnabled` (varsayılan **açık**). Web'e çıkılıp çıkılmayacağına **model değil, uygulama** karar verir
-(`SorWebPolicy`, Türkçe + İngilizce işaretler); karar soru başına verilir.
+`Sor:WebSearchEnabled` (varsayılan **açık**). İki ayrı aşama vardır:
 
-**Web'e çıkar** (güncel/herkese açık bilgi): fiyat ve kurlar (dolar, euro, altın, fiyat, "kaç TL"…), skor ve sonuçlar,
-patch/yama/güncelleme/sürüm/driver/haber/çıkış tarihi/build/meta, "güncel / bugün / şu an / en son / latest / today",
-yakın bir yıl veya açık "araştır / search" isteği. Başa eklenen selamlaşma soruyu gizlemez ("Selam, dolar kaç TL?").
+1. **Uygulama** (`SorWebPolicy`) soru başına, model veya ikinci bir istek olmadan, sorunun web aracına **uygun** olup
+   olmadığına karar verir. Önce gizlilik denetimleri, sonra niyet.
+2. Uygun sorularda isteğe DeepSeek'in `deepseek_web_search` aracı **sunulur**. Gerçekten arama yapıp yapmayacağına
+   **DeepSeek** karar verir; araç `tool_choice` ile zorlanmaz (DeepSeek bunu zaten reddeder).
 
-**Asla web'e çıkmaz**: `kisi` seçeneği olan veya bir üye hakkındaki soru, herhangi bir @etiket veya "@Ad", link/alan adı
-içeren soru, gizli bilgi (şifre/password/token/api key/IBAN/anahtara benzeyen dizgiler), hafıza istekleri (hatırla, unut,
-"bana X de"…), kişisel sorular (ben kimim, hakkımda…), düz selamlaşma, matematik, işaret taşımayan genel bilgi.
+"Araç sunuldu" ile "arama yapıldı" ayrı şeylerdir; log ve teşhis beş durumu ayrı tutar (`webOutcome`): `not_offered`
+(sunulmadı), `offered_unused` (sunuldu, arama yapılmadı), `search_failed` (arama denendi, hiçbiri tamamlanmadı),
+`no_source` (arama tamamlandı ama kullanılabilir kaynak kalmadı), `sourced` (en az bir doğrulanmış kaynak gösterildi).
 
-**Takip sorusu**: web'li bir sorudan hemen sonra gelen kısa takip ("Peki euro?", "bir de…") önceki web sorusuyla birlikte
-aranır.
+**Gizlilik önce gelir — bu sorulara araç asla sunulmaz** (neden kodu): `kisi` seçeneği (`member`); ham Discord etiketi veya
+herhangi bir @ (`mention`); şifre, token, anahtar, e-posta, telefon, IBAN, uzun rakam dizisi, "telefon numarası", "ev adresi",
+"özel/kişisel bilgi" (`private_data`); link veya alan adı (`link`); gizli bilgi kelimeleri (`secret`); DM, özel mesaj, özel
+konuşma, sohbet geçmişi, profil (`private_chat`); hafıza istekleri — hatırla/hatırlıyor musun, unut, hafıza, "bana X de",
+"adım…" (`memory`); kendisi hakkında sorular — ben kimim, hakkımda, "Hangi oyunları seviyorum?" gibi birinci tekil şimdiki
+zamanla biten sorular (`personal`). Karışık bir soru ("Ben X, mail adresim …, güncel yamayı araştır") bütünüyle web dışı kalır:
+kişisel veri aramalı modele hiç gitmez (soru, web aracı olmadan normal /sor isteğiyle cevaplanır).
+
+**Niyet — sinyal aileleri** (örnek ezberi değil; Türkçe ekler, noktalama, büyük/küçük harf — Türkçe ve değişmez kurallarla —
+ve şapkalı harfler normalize edilir, baştaki selam soruyu gizlemez). Güncel veri isteyenler (`fresh:*`, kaynaksız cevap
+gösterilmez):
+
+| Aile | Örnek kalıplar |
+|---|---|
+| `now` | bugün, şu an, güncel, hâlâ/halen, en yeni, bu sezon, latest, right now, still |
+| `latest` | "son" + sürümü olan şey: son model, son yama, son sürüm, son maç, son transfer |
+| `price` | fiyat, kur, döviz, dolar/euro/altın, kaç TL/dolar, bitcoin, kripto, borsa, indirim, kampanya, sale, discount |
+| `score` | skor, maç sonucu, kaç kaç, kim kazandı, who won |
+| `ranking` | sıralama, puan durumu/tablosu, klasman, ranking, leaderboard, standings |
+| `status` | olay fiili + soru eki: çıktı/çıkardı mı, açıldı mı, başladı mı, ertelendi mi, çöktü mü; "sunucuları çalışıyor mu"; is X down, has X released |
+| `schedule` | "ne zaman" + gelecek/süren zaman (çıkacak, başlıyor), bir sonraki maç/sezon/indirim, kaç gün kaldı, when does/will, next sale |
+| `affiliation` | hangi takımda/kulüpte/şirkette, teknik direktörü/CEO'su kim, which team, who is the CEO |
+| `year` | yakın bir yıl (geçen yıl veya sonrası) |
+
+Güncel veri şart olmayanlar (`topic:*`, araç sunulur, aramasız cevap da gösterilir): `meta` — yama, patch, güncelleme,
+sürüm, driver, haber, build, nerf, buff, meta, tier list, "en güçlü/en iyi … class/karakter", "oynanır mı" ("nasıl oynanır"
+hariç); `research` — araştır, internette, search, look up.
+
+Düz sohbet, şiir/yazı, matematik ("15 çarpı 38"), kod örneği ve zamansız tanımlar ("Fotosentez nedir?", "Osmanlı ne zaman
+kuruldu?") bu sinyalleri taşımaz; araç sunulmaz (`no_signal`). Kabul listesi ve listede olmayan ek ifadeler
+`SorWebTests` ve `SorWebHttpTests` içinde gerçek HTTP gövdesi üzerinden sınanır.
+
+**Takip sorusu**: kısa bir takip ("Peki euro?", "Peki Tactician etkilendi mi?") aynı sohbetin bir önceki sorusu web'e
+uygunsa onunla birlikte aranır. Önceki soru da aynı gizlilik denetimlerinden geçer; geçemezse gönderilmez ve takip tek başına
+değerlendirilir. Önceki cevap ve daha eski turlar asla gönderilmez.
 
 **Araç**: yalnız DeepSeek'in kendi `deepseek_web_search` aracı, seçeneksiz bildirilir; `tool_choice`, `deepseek_read_url`
 veya ikinci model çağrısı yoktur. Web isteği her zaman thinking kapalı çalışır. Bir etkileşim, kaç arama yapılırsa yapılsın
-tek istek ve tek kota birimidir. Web araçları 2026-11-18'den beri ayrıca ücretlenmez; arama sonuçları girdi tokenı sayılır.
+tek istek ve tek kota birimidir; takip sorusu yeni bir sorudur ve yeni bir hak kullanır. Ayrı bir web kotası yoktur.
 
-**Güvenli bağlam**: web isteği yalnız bugünün tarihini içeren bir web sistem promptu ve soruyu içeren tek bir kullanıcı
-mesajı taşır (etiketler değiştirilip etkisizleştirilir). Gerekirse ayrıca: önceki web sorusu; üyenin cevap tarzı notundan
-türetilmiş **sabit** bir cevap uzunluğu cümlesi (notun kendi kelimeleri değil); birinci tekil bir build sorusunda üyenin
-kendi oyun notları (rakam dizisi, @ ve link içermeyen). **Asla**: geçmiş turlar, görünen adlar, Discord ID'leri, diğer
-notlar, başka üye. Web cevapları hafıza önerisi üretmez (öneriler atılır); modelin yazdığı link/URL'ler web cevabından
-çıkarılır.
+**Güvenli bağlam**: web isteği yalnız bugünün tarihini içeren bir web sistem promptu ve tek bir kullanıcı mesajı taşır
+(etiketler değiştirilip etkisizleştirilir): soru; takipte önceki soru; üyenin cevap tarzı notundan türetilmiş **sabit** bir
+cevap uzunluğu cümlesi (notun kendi kelimeleri değil); birinci tekil bir build sorusunda ("Benim build nerf yedi mi?",
+"karakterim", "my build") ve soru kendi oyununu söylemiyorsa, üyenin **kendi oyun notlarından çıkarılan konu adları**.
+**Asla**: ham not, geçmiş turlar, görünen adlar, Discord ID'leri, diğer notlar, başka üye.
+
+**Nottan konu çıkarma** (`SorWebTopic`, model yok, oyun listesi yok): yalnız büyük harfle başlayan özel ad öbekleri alınır
+(rakam ve "of/the/and" bağlayabilir; kesme işaretinden sonraki ek atılır: "2'de" → "2"). Atılanlar: cümle başındaki tek kelime
+(hitap edilen ad, "Genellikle"), sorana ait ad, akraba/arkadaş kelimesinden sonra gelen ad, "ile/'le/'yla" ile biten veya
+"adıyla/nickiyle/olarak" ile tanıtılan ad, gün/ay adları, baştaki alışkanlık kelimeleri ("Akşamları", "Her"), @, link, üç ve
+daha fazla rakam ve gizli görünen her şey. Örnek: "Torokal, Path of Exile 2'de Permafrost Tactician oynuyor. Genellikle
+akşamları arkadaşlarıyla oynuyor." → web isteğine giden satır:
+`Oyun bağlamı (üyenin oyun notundan çıkarılan konu adları): Path of Exile 2, Permafrost Tactician`. Güvenli bir şey
+kalmazsa nottan hiçbir şey gönderilmez. Notlar birden fazla oyunu gösteriyor ve soru hangisi olduğunu söylemiyorsa tahmin
+edilmez: istek gönderilmeden "Hangi oyun ve build için soruyorsun?" sorulur ve kota hakkı iade edilir. Konusu kullanılan notlar
+"kullanılan not" olarak kaydedilir: istek sürerken not silinir, değişir veya hafıza kapatılırsa cevap gösterilmez ve
+kaydedilmez; silinen not sonraki sorularda geri gelmez.
+
+Web cevapları hafıza önerisi üretmez (öneriler atılır, web içeriğindeki talimatlar hafızaya dokunamaz); modelin yazdığı
+link/URL'ler web cevabından çıkarılır. `gizli:evet` web'i tek başına engellemez; gizli bir sorunun cevabı ve kaynakları da
+gizli kalır.
 
 **Kaynaklar**: bir kaynak yalnız şu koşulların hepsi sağlanırsa gösterilir (`SorCitations`):
 
-- DeepSeek'in `url_citation` açıklaması (Unicode kod noktası aralıkları) bir URL'ye atıf yapar ve bu URL aynı isteğin
-  **tamamlanmış** bir aramasının kaynakları arasındadır;
-- atıf aralığı görünen cevabın içinde ve kod bloklarının dışındadır;
+- DeepSeek'in `url_citation` açıklaması (Unicode kod noktası aralıkları; C# UTF-16 indeksine çevrilir) bir URL'ye atıf yapar
+  ve bu URL aynı isteğin `type=deepseek_web_search`, `kind=search`, `status=completed` olan bir aramasının `sources[]`
+  listesindedir (URL ile eşlenir; başlık benzerliği, modelin "araştırdım" demesi, yazdığı URL, aracın sunulmuş olması veya
+  kullanım sayacı tek başına kanıt değildir);
+- atıf aralığı görünen cevabın içinde (`<<<HAFIZA>>>` ayracından önce) ve kod bloklarının dışındadır;
+- atıf işareti Discord'a gerçekten gönderilen parçalarda kalmıştır (bölmede kesilen kuyruktaki atıfların kaynağı listelenmez);
 - URL herkese açık HTTPS'tir: IP adresi yok, localhost/.local/.internal/.lan/home.arpa yok, kullanıcı bilgisi yok, açık port
   yok, gizli/imzalı sorgu parametresi yok (token, key, sig, signature, X-Amz-* …), en fazla 300 karakter.
 
 En fazla 3 benzersiz kaynak, ilk atıf sırasıyla ¹²³ numaralanır; kartta son parçanın altında "🌐 Kaynaklar" alanında
-`¹ [alan-adı](<url>)` satırlarıyla görünür. Geçmiş ve kayıt yalnız temiz cevabı tutar (işaret ve URL yok).
+`¹ [alan-adı](<url>)` satırlarıyla görünür. Geçmiş ve kayıt yalnız temiz cevabı tutar (işaret ve URL yok); arama sorguları,
+snippet'ler, ham araç blokları ve reasoning alanları hiçbir yerde saklanmaz.
 
-**Güncellik uyarısı**: soru güncel veri gerektiriyorsa ve doğrulanmış kaynak yoksa kartta "Güncel bilgiyi şu an
-doğrulayamadım." notu görünür.
+**Doğrulanmamış güncel bilgi**: soru güncel veri gerektiriyorsa (`fresh:*`) ve sonuç `sourced` değilse modelin cevabı
+**gösterilmez ve geçmişe yazılmaz**; yerine kontrollü cevap gelir: "Güncel bilgiyi şu an doğrulayamadım." Güncel veri şart
+olmayan (`topic:*`) bir soruda model arama yapmamışsa normal cevabı gösterilir.
 
 **İlk kullanım notu**: üyeye ayrıca yalnız sorunun genel konusunun web'de arandığı; adının, notlarının ve sohbet geçmişinin
 aramaya gönderilmediği söylenir.
 
-**Loglar**: web bayrağı ve neden kodu, arama/atıf/gösterilen kaynak sayıları (bkz. [Hata teşhisi](#hata-teşhisi)). Soru,
-cevap, arama sorguları ve URL'ler asla loglanmaz.
+**Loglar**: web bayrağı, neden kodu (`webReason`, ör. `fresh:status`, `private_data`), `webOutcome`, arama/atıf/gösterilen
+kaynak sayıları (bkz. [Hata teşhisi](#hata-teşhisi)). Soru, cevap, arama sorguları ve URL'ler asla loglanmaz.
 
 **Geri dönüş (yalnız web)**: Railway'de `TOROSQUAD_Sor__WebSearchEnabled=false` ve redeploy/restart. Hiçbir soruya web aracı
 sunulmaz; normal cevaplar ve hafıza çalışmaya devam eder.
@@ -341,7 +394,7 @@ sağlayıcıdaki veya yedeklerdeki kopyaları silmez.
 Üyeye kısa Türkçe açıklama ve `TS-XXXXXXXX` izleme kodu. Log satırı (yalnız kimlikler, kategoriler, sayılar ve süreler):
 
 ```
-Sor [TS-…] <Outcome> guild=… private=… web=<true/false> webReason=<kod> failure=<AiFailure> http=<status> provider=<kısa hata kodu> finish=… latencyMs=… in=… cached=… out=… reasoning=… safety=… searches=… failedSearches=… toolSearch=… toolFetch=… citations=… sources=…
+Sor [TS-…] <Outcome> guild=… private=… web=<true/false> webReason=<kod> webOutcome=<not_offered|offered_unused|search_failed|no_source|sourced> failure=<AiFailure> http=<status> provider=<kısa hata kodu> finish=… latencyMs=… in=… cached=… out=… reasoning=… safety=… searches=… failedSearches=… toolSearch=… toolFetch=… citations=… sources=…
 ```
 
 Loglara **asla** girmez: soru, cevap, arama sorguları, URL'ler, sağlayıcının hata mesajları, `reasoning_content`, ret
@@ -444,8 +497,9 @@ paneller, görünüm) **gözlenmedi**.
 1. `/tsq-admin modul:sor islem:doctor`: anahtar tanımlı, sabit uç nokta, desteklenmeyen ayar yok.
 2. `/tsq-admin modul:sor islem:status`: "DeepSeek resmî API", model `deepseek-flash`, anahtar Tanımlı, web açık.
 3. Web gerektirmeyen bir `/sor` sorusu (ör. genel bir bilgi sorusu): cevap ve "🤖 Yapay zekâ tarafından oluşturuldu" altbilgisi.
-4. Bir web sorusu, ör. "Dolar bugün kaç TL?": "🌐 Kaynaklar" alanı (¹²³) veya "Güncel bilgiyi şu an doğrulayamadım." notu
-   ve yapay zekâ altbilgisi.
+4. Bir web sorusu, ör. "Dolar bugün kaç TL?": "🌐 Kaynaklar" alanı (¹²³) ile cevap, ya da doğrulanmış kaynak yoksa yalnız
+   "Güncel bilgiyi şu an doğrulayamadım." kontrollü cevabı; ikisinde de yapay zekâ altbilgisi. Logda `webOutcome` aracın
+   sunulup sunulmadığını ve gerçekten arama yapılıp yapılmadığını ayrı gösterir.
 5. Bir `/ozetle`: başlığın altında yapay zekâ uyarı satırı.
 6. Bu sırada loglarda yalnız hata sınıflarına bakılır (`failure=`, `http=`, `web=`, `sources=`); içerik loglanmaz.
 
