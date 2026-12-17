@@ -111,7 +111,11 @@ public sealed class SorWebFlowTests
         await kit.AskAsync(SorKit.User(A), "Selam");
         await kit.AskAsync(SorKit.User(A), "Beni unut");
         kit.Ai.Requests.Should().OnlyContain(r => !r.WebSearch);
-        kit.Ai.Requests[0].Messages[0].Content.Should().Contain("erişimin yok", "a question without the tool keeps the offline prompt");
+        var offline = kit.Ai.Requests[0].Messages[0].Content;
+        offline.Should().Contain("web araması yapmadan", "a question without the tool keeps the offline prompt");
+        offline.Should().Contain("internete erişimin olmadığını", "the model is told not to claim it has no internet")
+            .And.NotContain("erişimin yok", "the old line made the model tell members it had no internet");
+        offline.Should().Contain("gizlilik nedeniyle", "a person lookup is declined for privacy, not for a missing connection");
 
         await using var off = await SorKit.CreateAsync(new() { ["Sor:WebSearchEnabled"] = "false" });
         await off.AskAsync(SorKit.User(A), "Dolar bugün kaç TL?");
