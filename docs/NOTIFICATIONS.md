@@ -178,4 +178,6 @@ adı) → 3) "team/esports/gaming/clan/club/gg" ayıklanmış ad **tek adaya** d
 
 Ayrıntı: [adr/0004-outbox-delivery.md](adr/0004-outbox-delivery.md). Özet: tekil mantıksal anahtar, tek transaction,
 InFlight-önce-commit, belirsiz teslimatta içerik parmak izi ile sınırlı uzlaştırma (görünür ref yok), 429'da Retry-After, kalıcı hatalarda retry yok ve
-kanal işaretlenir, gönderimden hemen önce kapı/pause kontrolü, exactly-once iddiası yok.
+kanal işaretlenir, gönderimden hemen önce kapı/pause kontrolü, exactly-once iddiası yok. Bir modül bu son kontrolde mesajı o
+ana göre yeniden hazırlayabilir (`DeliveryDecision.Replace`): aynı satır ve aynı mesajdır, ikinci mesaj oluşmaz; Discord'da
+zaten görünen içerik için düzenleme yapılmaz.

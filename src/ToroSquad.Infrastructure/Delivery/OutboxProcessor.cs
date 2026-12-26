@@ -51,6 +51,13 @@ public sealed class OutboxProcessor(
     TimeProvider clock,
     ILogger<OutboxProcessor> logger)
 {
+    /// <summary><see cref="OutboxMessageEntity.LastError"/> of a sent message somebody deleted: it can never be edited again.</summary>
+    public const string EditTargetDeleted = "edit_target_deleted";
+
+    /// <summary>The start of <see cref="OutboxMessageEntity.LastError"/> when Discord refused an edit for good, and all of it when the retries ran out.</summary>
+    public const string EditFailed = "edit_failed";
+    public const string EditAttemptsExhausted = "edit_attempts_exhausted";
+
     private readonly DeliveryOptions _options = options.Value;
 
     /// <summary>
@@ -159,11 +166,28 @@ public sealed class OutboxProcessor(
             return;
         }
 
-        if (policy is not null && await policy.CanDeliverAsync(guild, channel, row.Kind, cancellationToken) is DeliveryDecision.Cancel cancel)
+        var decision = policy is null ? DeliveryDecision.Allowed : await policy.CanDeliverAsync(new DeliveryRequest(guild, channel, row.Kind, row.SourceKey, isEdit), cancellationToken);
+        if (decision is DeliveryDecision.Cancel cancel)
         {
             CancelOrDropEdit(row, isEdit, cancel.Reason, now);
             await db.SaveChangesAsync(cancellationToken);
             return;
+        }
+
+        if (decision is DeliveryDecision.Replace replace && ReplacePayload(row, replace.Message, now))
+        {
+            if (isEdit && row.PayloadHash == row.DeliveredPayloadHash)
+            {
+                // Discord already shows exactly this: nothing to edit.
+                row.EditPending = false;
+                row.NextAttemptAt = null;
+                await db.SaveChangesAsync(cancellationToken);
+                return;
+            }
+
+            // Stored before it is used: a correction staged meanwhile makes this save fail (row version) and the row is
+            // processed again, instead of the older content overwriting the newer one.
+            await db.SaveChangesAsync(cancellationToken);
         }
 
         if (row.IsDryRun)
@@ -369,12 +393,12 @@ public sealed class OutboxProcessor(
                     // Message was deleted by someone: do NOT post a replacement (would duplicate and could re-ping).
                     r.EditPending = false;
                     r.NextAttemptAt = null;
-                    r.LastError = "edit_target_deleted";
+                    r.LastError = EditTargetDeleted;
                     break;
                 case SendOutcome.Permanent permanent:
                     r.EditPending = false;
                     r.NextAttemptAt = null;
-                    r.LastError = Truncate($"edit_failed {permanent.Kind}: {permanent.Reason}");
+                    r.LastError = Truncate($"{EditFailed} {permanent.Kind}: {permanent.Reason}");
                     break;
                 case SendOutcome.RateLimited limited:
                     r.NextAttemptAt = now + limited.RetryAfter + TimeSpan.FromMilliseconds(250);
@@ -385,7 +409,7 @@ public sealed class OutboxProcessor(
                     {
                         r.EditPending = false;
                         r.NextAttemptAt = null;
-                        r.LastError = "edit_attempts_exhausted";
+                        r.LastError = EditAttemptsExhausted;
                     }
                     else
                     {
@@ -510,6 +534,22 @@ public sealed class OutboxProcessor(
                 await db.Entry(row).ReloadAsync(ct);
             }
         }
+    }
+
+    /// <summary>The stored content becomes <paramref name="message"/>. False when it already is.</summary>
+    private static bool ReplacePayload(OutboxMessageEntity row, OutgoingMessage message, DateTimeOffset now)
+    {
+        var errors = DiscordLimits.Validate(message);
+        if (errors.Count > 0)
+            throw new InvalidOperationException("Invalid replacement payload: " + string.Join("; ", errors));
+        var json = PayloadSerializer.Serialize(message);
+        var hash = PayloadSerializer.Hash(json);
+        if (hash == row.PayloadHash)
+            return false;
+        row.PayloadJson = json;
+        row.PayloadHash = hash;
+        row.UpdatedAt = now;
+        return true;
     }
 
     private static void CancelOrDropEdit(OutboxMessageEntity row, bool isEdit, string reason, DateTimeOffset now)

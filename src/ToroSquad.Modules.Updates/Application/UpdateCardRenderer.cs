@@ -34,6 +34,8 @@ public sealed class UpdateCardRenderer(ILocalizer localizer)
     /// <summary>The excerpt stops before it grows beyond this many characters.</summary>
     public const int MaxExcerptLength = 1100;
 
+    private readonly UpdateNoticeCard _notices = new(localizer);
+
     /// <summary>A real update. Only a link the game's provider itself recognizes is ever rendered.</summary>
     public OutgoingMessage Render(GameUpdateDefinition game, IGameUpdateProvider provider, string url, string title, DateTimeOffset? publishedAt, string language,
         UpdateHighlights? highlights = null)
@@ -43,9 +45,18 @@ public sealed class UpdateCardRenderer(ILocalizer localizer)
         return Build(game, provider, url, title, publishedAt, language, highlights);
     }
 
+    /// <summary>A real notice (<see cref="GameUpdateDefinition.NoticeCard"/>), under the same rule for its link.</summary>
+    public OutgoingMessage RenderNotice(GameUpdateDefinition game, IGameUpdateProvider provider, string url, DateTimeOffset? publishedAt, string language, UpdateNotice notice)
+    {
+        if (!provider.IsCanonicalUrl(url))
+            throw new ArgumentException("not a link of the update's provider", nameof(url));
+        return new OutgoingMessage(null, _notices.Build(game, game.NoticeCard!, provider, url, publishedAt, notice, language), MentionPolicy.None);
+    }
+
     /// <summary>The admin preview's made-up card: the same layout with a sample title and no link (there is nothing to link to).</summary>
-    public OutgoingMessage RenderSample(GameUpdateDefinition game, IGameUpdateProvider provider, DateTimeOffset now, string language) =>
-        Build(game, provider, null, game.DisplayName + " Update", now, language, null);
+    public OutgoingMessage RenderSample(GameUpdateDefinition game, IGameUpdateProvider provider, DateTimeOffset now, string language) => game.NoticeCard is { } style
+        ? new OutgoingMessage(null, _notices.Build(game, style, provider, null, now, style.Sample(now), language), MentionPolicy.None)
+        : Build(game, provider, null, game.DisplayName + " Update", now, language, null);
 
     private OutgoingMessage Build(GameUpdateDefinition game, IGameUpdateProvider provider, string? url, string title, DateTimeOffset? publishedAt, string language,
         UpdateHighlights? highlights)

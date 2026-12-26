@@ -14,6 +14,18 @@ public sealed record ProviderHttpAnswer(UpdateFetchOutcome Outcome, int? HttpSta
 {
     public bool Succeeded => Outcome == UpdateFetchOutcome.Ok;
 
+    /// <summary>
+    /// The source answered 304 to a request that named what the caller still holds: that answer is current. There is no
+    /// <see cref="Body"/>. Only possible for a request made with an entity tag.
+    /// </summary>
+    public bool NotModified { get; init; }
+
+    /// <summary>The entity tag of this answer, when the source allows keeping it (never set for a <c>no-store</c> answer).</summary>
+    public string? ETag { get; init; }
+
+    /// <summary>The source forbids keeping this answer beyond its use now.</summary>
+    public bool NoStore { get; init; }
+
     public UpdateFetchResult AsFailure() => UpdateFetchResult.Fail(Outcome, HttpStatus, Detail ?? Outcome.ToString(), RetryAfter);
 }
 
@@ -29,17 +41,24 @@ public sealed class ProviderHttp(IHttpClientFactory factory, IOptions<UpdatesOpt
     private static readonly string[] XmlTypes = ["application/rss+xml", "application/xml", "text/xml"];
 
     public Task<ProviderHttpAnswer> GetJsonAsync(string clientName, Uri address, CancellationToken cancellationToken) =>
-        GetAsync(clientName, address, "application/json", JsonTypes, "JSON", cancellationToken);
+        GetAsync(clientName, address, "application/json", JsonTypes, "JSON", null, cancellationToken);
+
+    /// <summary>
+    /// The same GET for a caller that may still hold the answer with this entity tag: a source that has nothing newer says so
+    /// with 304 (<see cref="ProviderHttpAnswer.NotModified"/>) instead of sending it again.
+    /// </summary>
+    public Task<ProviderHttpAnswer> GetJsonAsync(string clientName, Uri address, string? knownETag, CancellationToken cancellationToken) =>
+        GetAsync(clientName, address, "application/json", JsonTypes, "JSON", knownETag, cancellationToken);
 
     /// <summary>
     /// A feed: the same GET, accepting only an RSS or XML media type. An HTML page (an error page answered with 200, a
     /// challenge) is refused as malformed, never read as an empty feed. The body is returned as bytes; parsing is the caller's.
     /// </summary>
     public Task<ProviderHttpAnswer> GetXmlAsync(string clientName, Uri address, CancellationToken cancellationToken) =>
-        GetAsync(clientName, address, "application/rss+xml, application/xml;q=0.9, text/xml;q=0.8", XmlTypes, "XML", cancellationToken);
+        GetAsync(clientName, address, "application/rss+xml, application/xml;q=0.9, text/xml;q=0.8", XmlTypes, "XML", null, cancellationToken);
 
     private async Task<ProviderHttpAnswer> GetAsync(string clientName, Uri address, string accept, IReadOnlyCollection<string> mediaTypes, string kind,
-        CancellationToken cancellationToken)
+        string? knownETag, CancellationToken cancellationToken)
     {
         var o = options.Value;
         var http = factory.CreateClient(clientName);
@@ -50,11 +69,14 @@ public sealed class ProviderHttp(IHttpClientFactory factory, IOptions<UpdatesOpt
             using var request = new HttpRequestMessage(HttpMethod.Get, address);
             request.Headers.UserAgent.ParseAdd(o.UserAgent);
             request.Headers.Accept.ParseAdd(accept);
+            var conditional = knownETag is not null && request.Headers.TryAddWithoutValidation("If-None-Match", knownETag);
 
             using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             var status = (int)response.StatusCode;
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
                 return Fail(UpdateFetchOutcome.RateLimited, status, "HTTP 429", RetryAfter(response, clock.GetUtcNow(), TimeSpan.FromMinutes(30)));
+            if (conditional && response.StatusCode == HttpStatusCode.NotModified)
+                return new ProviderHttpAnswer(UpdateFetchOutcome.Ok, status, ReadOnlyMemory<byte>.Empty, CacheLifetime(response), null, null) { NotModified = true, ETag = knownETag };
             if (status is >= 300 and < 400)
                 return Fail(UpdateFetchOutcome.HttpError, status, $"HTTP {status} redirect (not followed)");
             if (status >= 500)
@@ -79,7 +101,12 @@ public sealed class ProviderHttp(IHttpClientFactory factory, IOptions<UpdatesOpt
                 buffer.Write(chunk, 0, read);
             }
 
-            return new ProviderHttpAnswer(UpdateFetchOutcome.Ok, status, buffer.ToArray(), CacheLifetime(response), null, null);
+            var noStore = response.Headers.CacheControl?.NoStore == true;
+            return new ProviderHttpAnswer(UpdateFetchOutcome.Ok, status, buffer.ToArray(), CacheLifetime(response), null, null)
+            {
+                NoStore = noStore,
+                ETag = noStore ? null : response.Headers.ETag?.ToString(),
+            };
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {

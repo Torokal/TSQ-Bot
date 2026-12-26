@@ -72,8 +72,18 @@ public abstract record DeliveryDecision
     /// <summary>Do not deliver now or later (module disabled, paused, channel changed). Stored with a reason.</summary>
     public sealed record Cancel(string Reason) : DeliveryDecision;
 
+    /// <summary>
+    /// Deliver, but with this content: the policy rendered it again for this very moment (part of an offer ended while the
+    /// message waited). It replaces the stored content of the same logical message and never creates another one; for an edit,
+    /// content Discord already shows needs no edit.
+    /// </summary>
+    public sealed record Replace(OutgoingMessage Message) : DeliveryDecision;
+
     public static DeliveryDecision Allowed { get; } = new Allow();
 }
+
+/// <summary>What is about to be delivered: the message's outbox identity (<see cref="NotificationRequest.SourceKey"/>) and whether it edits a message Discord already has.</summary>
+public sealed record DeliveryRequest(GuildId Guild, ChannelId Channel, string Kind, string SourceKey, bool IsEdit);
 
 /// <summary>
 /// Module-specific last-moment check executed immediately before each send/edit (pause, channel still
@@ -83,6 +93,13 @@ public interface IDeliveryPolicy
 {
     ModuleId Module { get; }
     Task<DeliveryDecision> CanDeliverAsync(GuildId guild, ChannelId channel, string kind, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The check the dispatcher makes. A module whose answer also depends on which message it is (its content can expire while
+    /// it waits) implements this one; for every other module it is the check above.
+    /// </summary>
+    Task<DeliveryDecision> CanDeliverAsync(DeliveryRequest request, CancellationToken cancellationToken) =>
+        CanDeliverAsync(request.Guild, request.Channel, request.Kind, cancellationToken);
 
     /// <summary>Called when Discord reports the channel unusable (403/404) so the module can surface it in doctor.</summary>
     Task ReportChannelProblemAsync(GuildId guild, ChannelId channel, PermanentFailureKind kind, CancellationToken cancellationToken);

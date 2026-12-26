@@ -192,7 +192,9 @@ public sealed class UpdatesPoller(
             result = UpdateFetchResult.Fail(UpdateFetchOutcome.TransportError, null, ex.GetType().Name);
         }
 
-        var next = NextPoll(result, failuresBefore + (result.Succeeded ? 0 : 1), provider.MinimumPollInterval);
+        var next = NextPoll(result, failuresBefore + (result.Succeeded ? 0 : 1), provider.MinimumPollInterval, provider.MaximumBackoff);
+        if (result.AnsweredAt is { } answeredAt && answeredAt < now)
+            _requestedAt[game.Key] = answeredAt; // the round it shares was requested then
         var summary = await planner.ApplyAsync(game, result, next, ct);
         Log(game, result, summary, failuresBefore, next);
         await LogRecoveryAsync(game, scope.ServiceProvider.GetRequiredService<UpdatesRecovery>(), ct);
@@ -228,9 +230,9 @@ public sealed class UpdatesPoller(
         return providerMinimum is { } minimum && minimum > interval ? minimum : interval;
     }
 
-    public DateTimeOffset NextPoll(UpdateFetchResult result, int consecutiveFailures, TimeSpan? providerMinimum = null)
+    public DateTimeOffset NextPoll(UpdateFetchResult result, int consecutiveFailures, TimeSpan? providerMinimum = null, TimeSpan? providerMaximumBackoff = null)
     {
-        var now = clock.GetUtcNow();
+        var now = result.AnsweredAt ?? clock.GetUtcNow();
         var interval = Interval(providerMinimum);
         if (result.Succeeded)
         {
@@ -239,7 +241,8 @@ public sealed class UpdatesPoller(
             return now + interval;
         }
 
-        var backoff = TimeSpan.FromTicks(Math.Min(MaxBackoff.Ticks, (long)(interval.Ticks * Math.Pow(2, Math.Clamp(consecutiveFailures - 1, 0, 8)))));
+        var longest = providerMaximumBackoff is { } maximum && maximum < MaxBackoff ? maximum : MaxBackoff;
+        var backoff = TimeSpan.FromTicks(Math.Min(longest.Ticks, (long)(interval.Ticks * Math.Pow(2, Math.Clamp(consecutiveFailures - 1, 0, 8)))));
         if (result.RetryAfter is { } retryAfter && retryAfter > backoff)
             backoff = retryAfter;
         return now + backoff;

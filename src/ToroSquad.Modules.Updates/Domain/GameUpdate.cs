@@ -15,6 +15,12 @@ public enum UpdateClassification
 
     /// <summary>An official game update / patch notes post.</summary>
     Update = 2,
+
+    /// <summary>
+    /// Was announced and is explicitly called off, or was never confirmed (<see cref="UpdateNotice.State"/>). Never a new card;
+    /// a card that already says otherwise is corrected.
+    /// </summary>
+    Withdrawn = 3,
 }
 
 /// <summary><paramref name="Reason"/> is a short stable code for status, doctor and the CLI check (never shown on a card).</summary>
@@ -141,6 +147,15 @@ public sealed record GameUpdateCandidate(
     string Body,
     UpdateHighlights? Highlights = null)
 {
+    /// <summary>What the post offers, for a game whose posts are notices (<see cref="GameUpdateDefinition.NoticeCard"/>).</summary>
+    public UpdateNotice? Notice { get; init; }
+
+    /// <summary>
+    /// The source knows this post only because something was switched on (an optional kind of post): it is history when it is
+    /// first seen, whatever its date.
+    /// </summary>
+    public bool IsHistory { get; init; }
+
     public const int TitleMax = 300;
     public const int BodyMax = 16_000;
     public const int ExternalIdMax = 64;
@@ -155,6 +170,8 @@ public sealed record GameUpdateCandidate(
             // A post without an excerpt hashes exactly as before there were excerpts.
             if (Highlights is { IsEmpty: false } highlights)
                 text += '\u001F' + highlights.Fingerprint;
+            if (Notice is not null)
+                text += '\u001F' + Notice.Fingerprint;
             return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..32];
         }
     }
@@ -194,6 +211,18 @@ public sealed record GameUpdateDefinition(string Key, string DisplayName, string
     /// does not, so a card keeps its identity — and can still be corrected — after the game moved.
     /// </summary>
     public string? OutboxScope { get; init; }
+
+    /// <summary>
+    /// The game posts only to a channel of its own: without one it posts nowhere — never to the guild's Updates channel — and it
+    /// cannot be turned on. Off for every real game.
+    /// </summary>
+    public bool RequiresOwnChannel { get; init; }
+
+    /// <summary>
+    /// Set for a game whose posts are notices: offers with a state and deadlines (<see cref="UpdateNotice"/>) instead of
+    /// patch notes. What such a card may say is decided again whenever it is staged and right before it is sent.
+    /// </summary>
+    public NoticeCardStyle? NoticeCard { get; init; }
 
     public static bool IsValidKey(string? key) =>
         key is { Length: > 0 and <= KeyMax } && key.All(c => c is (>= 'a' and <= 'z') or (>= '0' and <= '9') or '-');
@@ -252,6 +281,20 @@ public sealed record UpdateFetchResult(
     /// </summary>
     public bool Incomplete { get; init; }
 
+    /// <summary>
+    /// What the source wants to find again after a restart (how long it must be left alone, since when an option is on).
+    /// Stored with the game's source state, also with a failed answer; null keeps what is stored. Opaque to the module.
+    /// </summary>
+    public string? ProviderState { get; init; }
+
+    public const int ProviderStateMax = 1000;
+
+    /// <summary>
+    /// When the round this answer belongs to began, for a source whose games share one: the next round is counted from here,
+    /// so games that were turned on at different times are due together. Null: from now.
+    /// </summary>
+    public DateTimeOffset? AnsweredAt { get; init; }
+
     public static UpdateFetchResult Fail(UpdateFetchOutcome outcome, int? status, string detail, TimeSpan? retryAfter = null) =>
         new(outcome, status, [], 0, null, retryAfter, detail);
 
@@ -270,7 +313,7 @@ public sealed record UpdateFetchResult(
             return this;
         var skipped = SkippedItems + (Items.Count - own.Count);
         return own.Count == 0
-            ? new UpdateFetchResult(UpdateFetchOutcome.UnexpectedSchema, HttpStatus, [], skipped, null, null, Detail ?? "no post of the requested game in the answer")
+            ? new UpdateFetchResult(UpdateFetchOutcome.UnexpectedSchema, HttpStatus, [], skipped, null, null, Detail ?? "no post of the requested game in the answer") { ProviderState = ProviderState, AnsweredAt = AnsweredAt }
             : this with { Items = own, SkippedItems = skipped };
     }
 }
@@ -292,6 +335,24 @@ public sealed record ThreadFollowRule(TimeSpan Window, int MaxThreads);
 public sealed record UpdateFetchContext(IReadOnlyList<string> FollowedThreadIds, DateTimeOffset? Since = null)
 {
     public static UpdateFetchContext None { get; } = new([]);
+
+    /// <summary>The newest stored posts of a game whose posts are notices (empty for every other game).</summary>
+    public IReadOnlyList<KnownUpdate> Known { get; init; } = [];
+
+    /// <summary>
+    /// The <see cref="UpdateFetchResult.ProviderState"/> last stored for each game of this provider: this game's own first.
+    /// </summary>
+    public IReadOnlyList<string?> ProviderStates { get; init; } = [];
+}
+
+/// <summary>One of several sources behind a provider, as status, doctor and the CLI show it.</summary>
+/// <param name="GoodAt">When it last had current data (its own last sync, if it states one).</param>
+/// <param name="Problem">Why it cannot be used now, or null.</param>
+/// <param name="NewestAt">Its newest usable event. A long time without one is not a fault.</param>
+public sealed record UpdateSourceReport(string Name, bool Usable, DateTimeOffset? GoodAt, string? Problem, DateTimeOffset? NewestAt, int Rows, int Skipped)
+{
+    /// <summary>How long it declares an answer fresh, or null when it says nothing about it.</summary>
+    public TimeSpan? CacheLifetime { get; init; }
 }
 
 /// <summary>
@@ -323,6 +384,21 @@ public interface IGameUpdateProvider
     /// interval (a forum is asked less often than a cached API). Null: the module's interval applies.
     /// </summary>
     TimeSpan? MinimumPollInterval => null;
+
+    /// <summary>The longest the module waits after repeated failures, when this source schedules its own waiting. Null: the module's limit.</summary>
+    TimeSpan? MaximumBackoff => null;
+
+    /// <summary>
+    /// Whether this source is configured to announce such an offer (<see cref="UpdateNotice"/>): checked when a card is planned and
+    /// again when it is sent. A card that was already sent is corrected either way.
+    /// </summary>
+    bool Announces(NoticeOffer offer) => true;
+
+    /// <summary>
+    /// The state of each source behind this provider, read from what it stored (<see cref="UpdateFetchResult.ProviderState"/>):
+    /// for a provider that reads several, where one can fail while the other answers. Empty for every other.
+    /// </summary>
+    IReadOnlyList<UpdateSourceReport> Describe(string? providerState) => [];
 
     /// <summary>Set by a source whose updates can continue as further posts of a thread; null: threads are not followed.</summary>
     ThreadFollowRule? ThreadFollow => null;

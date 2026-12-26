@@ -142,6 +142,20 @@ public sealed class UpdatesConfigService(
         var set = db.Set<UpdatesSubscriptionEntity>();
         var row = await set.FirstOrDefaultAsync(s => s.GuildId == actor.GuildId.Value && s.GameKey == game.Key, ct);
         var name = game.DisplayName;
+        if (enabled && game.RequiresOwnChannel)
+        {
+            // Without a usable channel of its own such a game is not turned on: it would post nowhere, silently.
+            if ((await ConfigAsync(actor.GuildId, create: false, ct))?.ChannelId is null)
+                return OperationResult.Fail(OperationError.InvalidInput, "updates.config.no_channel");
+            if (row?.ChannelId is not { } own)
+                return OperationResult.Fail(OperationError.InvalidInput, "updates.game.own_channel_first", name);
+            var access = await guilds.GetBotChannelAccessAsync(actor.GuildId, new ChannelId(own), ct);
+            if (!access.Exists || !access.IsTextBased)
+                return OperationResult.Fail(OperationError.InvalidInput, "updates.game.own_channel_gone", name, Mention(own));
+            if (!access.Permissions.Grants(RequiredChannelPermissions))
+                return OperationResult.Fail(OperationError.InvalidInput, "updates.game.own_channel_permissions", name, Mention(own), (RequiredChannelPermissions & ~access.Permissions).ToString());
+        }
+
         if ((row?.Enabled ?? false) == enabled)
             return OperationResult.Ok(enabled ? "updates.game.already_on" : "updates.game.already_off", name);
         if (row is null)
@@ -165,7 +179,7 @@ public sealed class UpdatesConfigService(
     /// Gives a registered game its own channel in this guild, or (<paramref name="channelId"/> null) sends it back to the
     /// guild's Updates channel. The guild's Updates channel must exist first: it is the default every game falls back to.
     /// Nothing is posted again because of a channel change, and cards already posted stay where they are. The channel can
-    /// be chosen before the game is turned on.
+    /// be chosen before the game is turned on. A game that requires its own channel cannot be sent back.
     /// </summary>
     public async Task<OperationResult> SetGameChannelAsync(ActorContext actor, string? gameKey, ulong? channelId, CancellationToken ct)
     {
@@ -177,6 +191,9 @@ public sealed class UpdatesConfigService(
         var config = await ConfigAsync(actor.GuildId, create: false, ct);
         if (config?.ChannelId is not { } common)
             return OperationResult.Fail(OperationError.InvalidInput, "updates.config.no_channel");
+        // Such a game never goes to the guild's Updates channel; turning it off is what stops it.
+        if (channelId is null && game.RequiresOwnChannel)
+            return OperationResult.Fail(OperationError.InvalidInput, "updates.game.own_channel_only", game.DisplayName);
 
         BotChannelAccess? access = null;
         if (channelId is { } requested)
@@ -200,6 +217,8 @@ public sealed class UpdatesConfigService(
             set.Add(row);
         }
 
+        if (game.RequiresOwnChannel && row is { Enabled: true, ChannelId: null })
+            row.EnabledAt = now; // it was on without a channel: what was missed meanwhile is not caught up
         row.ChannelId = channelId;
         row.ChannelProblem = null;
         row.ChannelProblemAt = null;
@@ -212,6 +231,24 @@ public sealed class UpdatesConfigService(
         return access.Permissions.Grants(RequiredChannelPermissions)
             ? OperationResult.Ok(row.Enabled ? "updates.game.channel_saved" : "updates.game.channel_saved_game_off", name, Mention(chosen))
             : OperationResult.Ok("updates.game.channel_saved_missing_permissions", name, Mention(chosen), missing.ToString());
+    }
+
+    /// <summary>A game's own channel is checked like the guild's: the card goes there, so the bot must be able to post there.</summary>
+    private async Task<IReadOnlyList<UpdatesCheck>> ChannelChecksAsync(GuildId guild, UpdatesGameStatus game, ulong channel, CancellationToken ct)
+    {
+        const string label = "updates.doctor.game_channel";
+        var (name, mention) = (game.Game.ShortName, Mention(channel));
+        var access = await guilds.GetBotChannelAccessAsync(guild, new ChannelId(channel), ct);
+        var checks = new List<UpdatesCheck>
+        {
+            !access.Exists || !access.IsTextBased ? new(label, UpdatesCheckState.Problem, "updates.doctor.game_channel_gone", [name, mention])
+            : !access.Permissions.Grants(RequiredChannelPermissions)
+                ? new(label, UpdatesCheckState.Problem, "updates.doctor.game_channel_permissions", [name, mention, (RequiredChannelPermissions & ~access.Permissions).ToString()])
+            : new(label, UpdatesCheckState.Ok, game.Enabled ? "updates.doctor.game_channel_ok" : "updates.doctor.game_channel_ok_off", [name, mention]),
+        };
+        if (game.ChannelProblem is { } problem)
+            checks.Add(new(label, UpdatesCheckState.Problem, "updates.doctor.game_channel_problem", [name, problem]));
+        return checks;
     }
 
     private static string Mention(ulong channel) => "<#" + channel.ToString(CultureInfo.InvariantCulture) + ">";
@@ -258,6 +295,16 @@ public sealed class UpdatesConfigService(
         var candidates = await db.Set<UpdatesItemEntity>().AsNoTracking()
             .Where(a => a.Provider == game.Provider && a.GameKey == game.Key && a.Classification == update && a.Title != null)
             .OrderByDescending(a => a.PublishedAt ?? a.FirstSeenAt).ThenByDescending(a => a.ExternalId).Take(5).ToListAsync(ct);
+        if (game.NoticeCard is not null)
+        {
+            // A notice whose offers have all ended is not shown as if it were current: then the sample is.
+            var now = clock.GetUtcNow();
+            var current = candidates.Where(a => provider.IsCanonicalUrl(a.Url)).Select(a => (Post: a, Notice: UpdateNotices.Live(UpdateNotices.Of(a), provider, now))).FirstOrDefault(a => a.Notice is not null);
+            return current.Notice is { } notice
+                ? (OperationResult.Ok("updates.preview.real"), new UpdatesPreview(renderer.RenderNotice(game, provider, current.Post.Url, current.Post.PublishedAt, language, notice), false))
+                : (OperationResult.Ok("updates.preview.synthetic"), new UpdatesPreview(renderer.RenderSample(game, provider, now, language), true));
+        }
+
         var latest = candidates.FirstOrDefault(a => provider.IsCanonicalUrl(a.Url));
         if (latest is not null)
             return (OperationResult.Ok("updates.preview.real"), new UpdatesPreview(
@@ -311,26 +358,19 @@ public sealed class UpdatesConfigService(
             ? new("updates.doctor.games", UpdatesCheckState.Warning, "updates.doctor.games_none", [])
             : new("updates.doctor.games", UpdatesCheckState.Ok, "updates.doctor.games_value", [string.Join(", ", followed.Select(g => g.Game.DisplayName))]));
 
+        // The channel of such a game is chosen and checked before it is turned on.
+        foreach (var game in status.Games.Where(g => g is { Enabled: false, ChannelId: not null } && g.Game.RequiresOwnChannel))
+            checks.AddRange(await ChannelChecksAsync(actor.GuildId, game, game.ChannelId!.Value, ct));
+
         const int update = (int)UpdateClassification.Update;
         foreach (var game in followed)
         {
             var name = game.Game.ShortName;
             var source = game.Source;
+            if (game.ChannelId is null && game.Game.RequiresOwnChannel)
+                checks.Add(new("updates.doctor.game_channel", UpdatesCheckState.Problem, "updates.doctor.game_channel_required", [name]));
             if (game.ChannelId is { } own)
-            {
-                // The game's own channel is checked like the guild's: the card goes there, so the bot must be able to post there.
-                var access = await guilds.GetBotChannelAccessAsync(actor.GuildId, new ChannelId(own), ct);
-                var mention = Mention(own);
-                if (!access.Exists || !access.IsTextBased)
-                    checks.Add(new("updates.doctor.game_channel", UpdatesCheckState.Problem, "updates.doctor.game_channel_gone", [name, mention]));
-                else if (!access.Permissions.Grants(RequiredChannelPermissions))
-                    checks.Add(new("updates.doctor.game_channel", UpdatesCheckState.Problem, "updates.doctor.game_channel_permissions",
-                        [name, mention, (RequiredChannelPermissions & ~access.Permissions).ToString()]));
-                else
-                    checks.Add(new("updates.doctor.game_channel", UpdatesCheckState.Ok, "updates.doctor.game_channel_ok", [name, mention]));
-                if (game.ChannelProblem is { } problem)
-                    checks.Add(new("updates.doctor.game_channel", UpdatesCheckState.Problem, "updates.doctor.game_channel_problem", [name, problem]));
-            }
+                checks.AddRange(await ChannelChecksAsync(actor.GuildId, game, own, ct));
 
             // Where the game is read, as this host is configured (the same configuration the CLI check uses).
             checks.Add(new("updates.doctor.scope", UpdatesCheckState.Info, "updates.doctor.scope_value",
@@ -339,6 +379,36 @@ public sealed class UpdatesConfigService(
             {
                 checks.Add(new("updates.doctor.source", UpdatesCheckState.Info, "updates.doctor.source_never", [name, game.ProviderName]));
                 continue;
+            }
+
+            // A provider that reads several sources: each by itself, because one can fail while the other still answers.
+            var provider = catalog.ProviderOf(game.Game);
+            foreach (var part in provider.Describe(source.ProviderState))
+            {
+                var good = part.GoodAt is { } g ? DiscordText.Timestamp(g, 'R') : "—";
+                var newest = part.NewestAt is { } n ? DiscordText.Timestamp(n, 'R') : "—";
+                checks.Add(part.Usable
+                    ? new("updates.doctor.source", UpdatesCheckState.Ok, "updates.doctor.part_ok", [name, part.Name, good, newest, part.Rows, part.Skipped])
+                    : new("updates.doctor.source", UpdatesCheckState.Warning, "updates.doctor.part_unusable", [name, part.Name, DiscordText.UntrustedPlain(part.Problem ?? "—", 120), good, newest]));
+            }
+
+            if (game.Game.NoticeCard is not null)
+            {
+                var held = (await db.Set<UpdatesItemEntity>().AsNoTracking()
+                        .Where(a => a.Provider == game.Game.Provider && a.GameKey == game.Game.Key && a.Classification == (int)UpdateClassification.Ambiguous && a.LastSeenAt >= source.LastSuccessAt)
+                        .Select(a => a.ClassificationReason).ToListAsync(ct))
+                    .GroupBy(r => r, StringComparer.Ordinal).OrderBy(r => r.Key, StringComparer.Ordinal).Select(r => r.Key + " ×" + r.Count().ToString(CultureInfo.InvariantCulture)).ToList();
+                if (held.Count > 0)
+                    checks.Add(new("updates.doctor.held", UpdatesCheckState.Info, "updates.doctor.held_value", [name, string.Join(", ", held)]));
+                var plans = provider.Announces(new NoticeOffer(NoticeOfferKind.Reset, NoticeStage.Planned));
+                var boosts = provider.Announces(new NoticeOffer(NoticeOfferKind.Boost, NoticeStage.Completed));
+                checks.Add(new("updates.doctor.kinds", UpdatesCheckState.Info, (plans, boosts) switch
+                {
+                    (false, false) => "updates.doctor.kinds_none",
+                    (true, false) => "updates.doctor.kinds_plans",
+                    (false, true) => "updates.doctor.kinds_boosts",
+                    _ => "updates.doctor.kinds_all",
+                }, [name]));
             }
 
             var success = source.LastSuccessAt is { } s ? DiscordText.Timestamp(s, 'R') : "—";
@@ -351,7 +421,8 @@ public sealed class UpdatesConfigService(
                 source.BaselineAt is { } baseline ? [name, DiscordText.Timestamp(baseline, 'f')] : [name]));
             checks.Add(new("updates.doctor.posts", source.LastSkippedCount > 0 || source.LastAmbiguousCount > 0 ? UpdatesCheckState.Info : UpdatesCheckState.Ok, "updates.doctor.posts_value",
                 [name, source.LastItemCount, source.LastUpdateCount, source.LastAmbiguousCount, source.LastSkippedCount,
-                    source.SourceCacheSeconds is { } cache ? (cache / 60).ToString(CultureInfo.InvariantCulture) : "—"]));
+                    (source.SourceCacheSeconds is { } cache ? TimeSpan.FromSeconds(cache) : provider.Describe(source.ProviderState).Max(p => p.CacheLifetime)) is { } lifetime
+                        ? ((int)lifetime.TotalMinutes).ToString(CultureInfo.InvariantCulture) : "—"]));
             if (source.LastSuccessAt is { } ok && now - ok > TimeSpan.FromHours(o.CatchUpHours))
                 checks.Add(new("updates.doctor.coverage_gap", UpdatesCheckState.Warning, "updates.doctor.coverage_gap_value", [name, o.CatchUpHours]));
 
@@ -360,7 +431,8 @@ public sealed class UpdatesConfigService(
             var cards = await db.Set<UpdatesDeliveryEntity>().AsNoTracking()
                 .Where(d => d.GuildId == actor.GuildId.Value && d.Provider == game.Game.Provider && d.GameKey == game.Game.Key && d.Kind == liveKind)
                 .Select(d => d.ExternalId).ToListAsync(ct);
-            var withdrawn = cards.Count == 0 ? 0 : await db.Set<UpdatesItemEntity>().AsNoTracking()
+            // The card of a notice follows its post, also when it is called off; every other card stays as it was posted.
+            var withdrawn = cards.Count == 0 || game.Game.NoticeCard is not null ? 0 : await db.Set<UpdatesItemEntity>().AsNoTracking()
                 .CountAsync(a => a.Provider == game.Game.Provider && a.GameKey == game.Game.Key && a.Classification != update && cards.Contains(a.ExternalId), ct);
             checks.Add(new("updates.doctor.stored", withdrawn > 0 ? UpdatesCheckState.Warning : UpdatesCheckState.Info, withdrawn > 0 ? "updates.doctor.stored_withdrawn" : "updates.doctor.stored_value",
                 withdrawn > 0 ? [name, stored, cards.Count, withdrawn] : [name, stored, cards.Count]));
@@ -467,10 +539,46 @@ public sealed class UpdatesLifecycle(ToroDbContext db, UpdatesPlanner planner, T
 /// cards are terminal — they are not sent when the mode is Live again. A message that already reached Discord is never
 /// taken back.
 /// </summary>
-public sealed class UpdatesDeliveryPolicy(ToroDbContext db, GameUpdateCatalog catalog, IOptions<UpdatesOptions> options, IOptions<DeliveryOptions> delivery, TimeProvider clock)
-    : IDeliveryPolicy
+public sealed class UpdatesDeliveryPolicy(
+    ToroDbContext db,
+    GameUpdateCatalog catalog,
+    UpdateCardRenderer renderer,
+    IGuildSettingsStore guildSettings,
+    IOptions<UpdatesOptions> options,
+    IOptions<DeliveryOptions> delivery,
+    TimeProvider clock) : IDeliveryPolicy
 {
+    /// <summary>The post was held back or called off while its card waited. A hold can be over a round later.</summary>
+    public const string NoLongerAnUpdate = "no_longer_an_update";
+
     public ModuleId Module => UpdatesModule.ModuleIdTyped;
+
+    /// <summary>
+    /// The check below, and for a new card of a notice (<see cref="GameUpdateDefinition.NoticeCard"/>) one more: the card is made
+    /// again from what is stored now, for this very moment. A right that ended while the card waited is left out; when
+    /// nothing current is left, or the post was called off or is no longer conclusive, the card is not sent at all.
+    /// </summary>
+    public async Task<DeliveryDecision> CanDeliverAsync(DeliveryRequest request, CancellationToken cancellationToken)
+    {
+        var decision = await CanDeliverAsync(request.Guild, request.Channel, request.Kind, cancellationToken);
+        if (decision is not DeliveryDecision.Allow || request.IsEdit || !UpdatesPlanner.TryParseKind(request.Kind, out _, out var gameKey) ||
+            catalog.Find(gameKey) is not { NoticeCard: not null } game)
+            return decision;
+        var scope = UpdatesPlanner.SourceKey(game, "");
+        if (!request.SourceKey.StartsWith(scope, StringComparison.Ordinal))
+            return new DeliveryDecision.Cancel("unknown_source");
+        var id = UpdateNotices.BaseId(request.SourceKey[scope.Length..]);
+        var post = await db.Set<UpdatesItemEntity>().AsNoTracking().FirstOrDefaultAsync(a => a.Provider == game.Provider && a.GameKey == game.Key && a.ExternalId == id, cancellationToken);
+        if (post is not { Classification: (int)UpdateClassification.Update })
+            return new DeliveryDecision.Cancel(NoLongerAnUpdate);
+        var provider = catalog.ProviderOf(game);
+        if (UpdateNotices.Live(UpdateNotices.Of(post), provider, clock.GetUtcNow()) is not { } live)
+            return new DeliveryDecision.Cancel("offer_ended");
+        if (!provider.IsCanonicalUrl(post.Url))
+            return new DeliveryDecision.Cancel("link_not_canonical");
+        var language = (await guildSettings.GetAsync(request.Guild, cancellationToken)).Language;
+        return new DeliveryDecision.Replace(renderer.RenderNotice(game, provider, post.Url, post.PublishedAt, language, live));
+    }
 
     public async Task<DeliveryDecision> CanDeliverAsync(GuildId guild, ChannelId channel, string kind, CancellationToken cancellationToken)
     {
@@ -485,7 +593,7 @@ public sealed class UpdatesDeliveryPolicy(ToroDbContext db, GameUpdateCatalog ca
                 return new DeliveryDecision.Cancel("updates_mode_dry_run");
         }
 
-        if (catalog.Find(gameKey) is null)
+        if (catalog.Find(gameKey) is not { } game)
             return new DeliveryDecision.Cancel("game_unregistered");
         var config = await db.Set<UpdatesGuildConfigEntity>().AsNoTracking().FirstOrDefaultAsync(c => c.GuildId == guild.Value, cancellationToken);
         if (config?.ChannelId is null)
@@ -496,8 +604,10 @@ public sealed class UpdatesDeliveryPolicy(ToroDbContext db, GameUpdateCatalog ca
             .FirstOrDefaultAsync(s => s.GuildId == guild.Value && s.GameKey == gameKey && s.Enabled, cancellationToken);
         if (followed is null)
             return new DeliveryDecision.Cancel("game_disabled");
-        // The game's own channel when it has one, the guild's Updates channel otherwise — exactly what the planner uses.
-        return (followed.ChannelId ?? config.ChannelId) == channel.Value ? DeliveryDecision.Allowed : new DeliveryDecision.Cancel("channel_changed");
+        // Exactly the channel the planner uses: a card for any other one, an earlier channel included, is not sent.
+        if (UpdatesChannels.Of(game, config, followed) is not { } current)
+            return new DeliveryDecision.Cancel("own_channel_missing");
+        return current == channel.Value ? DeliveryDecision.Allowed : new DeliveryDecision.Cancel("channel_changed");
     }
 
     public async Task ReportChannelProblemAsync(GuildId guild, ChannelId channel, PermanentFailureKind kind, CancellationToken cancellationToken)

@@ -69,15 +69,23 @@ public static partial class Cli
                     Console.WriteLine($"Watched threads: {string.Join(", ", game.WatchedThreadIds)}");
                 if (game.OutboxScope is { } scope)
                     Console.WriteLine($"Card identity: {game.Provider}:{scope}:<post> (stays the same when the source moves)");
+                // A provider that reads several sources: each by itself, so one that cannot be used is not hidden by the other.
+                var parts = provider.Describe(result.ProviderState);
+                foreach (var part in parts)
+                {
+                    Console.WriteLine($"Source {part.Name}: " + (part.Usable ? "usable" : "NOT USABLE — " + part.Problem) +
+                                      $"; current as of {Utc(part.GoodAt)}; newest event {Utc(part.NewestAt)}; {part.Rows} usable row(s), {part.Skipped} skipped; source cache {Minutes(part.CacheLifetime)}");
+                }
+
                 if (!result.Succeeded)
                 {
                     failed = true;
                     continue;
                 }
 
-                Console.WriteLine($"Posts: {result.Items.Count} usable, {result.SkippedItems} skipped; source cache " +
-                                  (result.CacheLifetime is { } cache ? $"{cache.TotalMinutes.ToString("0", CultureInfo.InvariantCulture)} min" : "not declared"));
-                Console.WriteLine("  ID                   | Published (UTC)  | Classification (reason)                 | Title");
+                Console.WriteLine($"Posts: {result.Items.Count} usable, {result.SkippedItems} skipped" + (parts.Count > 0 ? "" : "; source cache " + Minutes(result.CacheLifetime)));
+                var idWidth = Math.Max(20, result.Items.Select(i => i.ExternalId.Length).DefaultIfEmpty(0).Max());
+                Console.WriteLine($"  {"ID".PadRight(idWidth)} | Published (UTC)  | Classification (reason)                 | Title");
                 var counts = new Dictionary<UpdateClassification, int>();
                 foreach (var item in result.Items.OrderByDescending(i => i.PublishedAt ?? DateTimeOffset.MinValue))
                 {
@@ -87,12 +95,14 @@ public static partial class Cli
                     // Version, build and the size of the change list when the provider supplies them — never the text itself.
                     var facts = item.Highlights is { IsEmpty: false } h
                         ? "  [" + string.Join(" · ", new[] { h.Version, h.Build is null ? null : "Build " + h.Build, h.ChangeCount + " changes" }.Where(p => p is not null)) + "]"
+                        : item.Notice is { } notice ? "  [" + Facts(notice) + "]"
                         : "";
-                    Console.WriteLine($"  {item.ExternalId,-20} | {published,-16} | {verdict.Classification + " (" + verdict.Reason + ")",-39} | {item.Title}{facts}");
+                    Console.WriteLine($"  {item.ExternalId.PadRight(idWidth)} | {published,-16} | {verdict.Classification + " (" + verdict.Reason + ")",-39} | {item.Title}{facts}");
                 }
 
                 Console.WriteLine($"{counts.GetValueOrDefault(UpdateClassification.Update)} update(s), {counts.GetValueOrDefault(UpdateClassification.Ambiguous)} ambiguous, " +
-                                  $"{counts.GetValueOrDefault(UpdateClassification.NotUpdate)} not an update. On first activation every current post is baseline (never posted); " +
+                                  $"{counts.GetValueOrDefault(UpdateClassification.NotUpdate)} not an update" +
+                                  (counts.GetValueOrDefault(UpdateClassification.Withdrawn) is > 0 and var withdrawn ? $", {withdrawn} called off or unconfirmed" : "") + ". On first activation every current post is baseline (never posted); " +
                                   "only updates published afterwards are posted.");
             }
 
@@ -109,4 +119,17 @@ public static partial class Cli
             }
         }
     }
+
+    private static string Minutes(TimeSpan? lifetime) => lifetime is { } l ? l.TotalMinutes.ToString("0", CultureInfo.InvariantCulture) + " min" : "not declared";
+
+    private static string Utc(DateTimeOffset? at) => at?.UtcDateTime.ToString("yyyy-MM-dd HH:mm'Z'", CultureInfo.InvariantCulture) ?? "-";
+
+    /// <summary>What a card would say of a notice, in its own fixed words: kind, stage, who, which models, times and the sources that list it.</summary>
+    private static string Facts(UpdateNotice notice) => string.Join("; ", notice.Offers.Select(o =>
+        string.Join(" ", new[]
+        {
+            o.Kind.ToString(), o.Stage.ToString(), o.Factor is null ? null : (o.FactorUpTo ? "up to " : "") + o.Factor, o.Audience.Count > 0 ? "for " + string.Join("+", o.Audience) : null,
+            o.Models.Count > 0 || o.OtherModels ? "models " + string.Join("+", o.OtherModels ? o.Models.Append("others") : o.Models) : null, o.At is null ? null : "at " + Utc(o.At),
+            o.Until is null ? null : (o.UntilDay ? "until the end of the day, " : "until ") + Utc(o.Until), o.Conditions.Count == 0 ? null : "if " + string.Join("+", o.Conditions.Select(c => c.Term)),
+        }.Where(p => p is not null)))) + (notice.Via.Count > 0 ? " · via " + string.Join(" + ", notice.Via) : "");
 }

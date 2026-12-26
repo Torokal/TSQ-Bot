@@ -144,7 +144,8 @@ public sealed class BotCommands(
     /// <summary>
     /// The /bot status fields: the overview, ONE field listing every module's on/off state, then every health line. With one
     /// field per module (16 modules) the overview, the states and the health lines came to 35 fields, so the last health lines
-    /// — TSQ Özet's among them — were silently cut at Discord's 25.
+    /// — TSQ Özet's among them — were silently cut at Discord's 25. When there are still too many, the lines of one component
+    /// (one per followed game, for example) share a field instead of pushing another module's lines out.
     /// </summary>
     public static List<EmbedField> StatusFields(IReadOnlyList<EmbedField> overview, string modulesTitle, IReadOnlyList<(string Name, string State)> modules,
         IReadOnlyList<EmbedField> health)
@@ -152,7 +153,23 @@ public sealed class BotCommands(
         var fields = new List<EmbedField>(overview);
         if (modules.Count > 0)
             fields.Add(new(modulesTitle, string.Join("\n", modules.Select(m => m.Name + ": " + m.State)), false));
-        fields.AddRange(health);
+        fields.AddRange(fields.Count + health.Count <= MaxEmbedFields ? health : Joined(health));
+        return fields;
+    }
+
+    /// <summary>Health lines with the same name in one field, as far as a field's length allows; the order stays that of the first line.</summary>
+    private static List<EmbedField> Joined(IReadOnlyList<EmbedField> health)
+    {
+        var fields = new List<EmbedField>();
+        foreach (var line in health)
+        {
+            var i = fields.FindLastIndex(f => f.Name == line.Name && f.Value.Length + 1 + line.Value.Length <= DiscordLimits.EmbedFieldValueMax);
+            if (i >= 0)
+                fields[i] = fields[i] with { Value = fields[i].Value + "\n" + line.Value };
+            else
+                fields.Add(line);
+        }
+
         return fields;
     }
 

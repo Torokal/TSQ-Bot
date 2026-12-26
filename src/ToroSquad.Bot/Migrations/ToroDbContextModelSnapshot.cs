@@ -3166,6 +3166,9 @@ namespace ToroSquad.Bot.Migrations
                     b.Property<long>("ChannelId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("PlanCard")
+                        .HasColumnType("INTEGER");
+
                     b.Property<long>("StagedAt")
                         .HasColumnType("INTEGER");
 
@@ -3334,6 +3337,10 @@ namespace ToroSquad.Bot.Migrations
                     b.Property<string>("ProviderGameId")
                         .IsRequired()
                         .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ProviderState")
+                        .HasMaxLength(1000)
                         .HasColumnType("TEXT");
 
                     b.Property<long?>("PrunedThroughPublishedAt")
