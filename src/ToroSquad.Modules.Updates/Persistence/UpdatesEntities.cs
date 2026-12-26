@@ -48,6 +48,12 @@ public sealed class UpdatesSourceStateEntity
     /// place at its provider (everything that existed there at the move is history; what is published afterwards is new).
     /// </summary>
     public DateTimeOffset? PrunedThroughPublishedAt { get; set; }
+
+    /// <summary>
+    /// What a provider that reads several sources must find again after a restart: how long each must be left alone, since
+    /// when its options are on, when each last had current data. Small, opaque to the module, never source text.
+    /// </summary>
+    public string? ProviderState { get; set; }
 }
 
 /// <summary>
@@ -148,6 +154,22 @@ public sealed class UpdatesDeliveryEntity
     public string Kind { get; set; } = "";
     public ulong ChannelId { get; set; }
     public DateTimeOffset StagedAt { get; set; }
+
+    /// <summary>Whether the card still only announces a plan. Always <see cref="PlanCardState.None"/> for games without notices.</summary>
+    public PlanCardState PlanCard { get; set; }
+}
+
+/// <summary>What a card that announced a plan shows by now. Times cannot tell: a card is corrected without a new delivery record.</summary>
+public enum PlanCardState
+{
+    /// <summary>Not a plan's card, or one that has shown what really happened: it is never followed by a second card.</summary>
+    None = 0,
+
+    /// <summary>The card announces the plan.</summary>
+    Planned = 1,
+
+    /// <summary>What really happened was handed to the outbox for this card; whether Discord shows it is not known yet.</summary>
+    Confirming = 2,
 }
 
 /// <summary>TSQ Bot Updates tables (additive; no other module's table is touched).</summary>
@@ -165,6 +187,7 @@ public sealed class UpdatesModelContributor : IModelContributor
             e.Property(x => x.GameKey).HasMaxLength(16);
             e.Property(x => x.ProviderGameId).HasMaxLength(32);
             e.Property(x => x.LastDetail).HasMaxLength(300);
+            e.Property(x => x.ProviderState).HasMaxLength(1000);
         });
         modelBuilder.Entity<UpdatesItemEntity>(e =>
         {

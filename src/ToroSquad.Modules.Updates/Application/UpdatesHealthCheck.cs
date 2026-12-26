@@ -20,17 +20,25 @@ public sealed class UpdatesHealthCheck(IServiceScopeFactory scopes, GameUpdateCa
             return new ModuleHealthReport(Module, [new HealthEntry("updates.health.source", HealthState.NotConfigured, "updates.health.off")]);
 
         await using var scope = scopes.CreateAsyncScope();
-        var states = await scope.ServiceProvider.GetRequiredService<ToroDbContext>().Set<UpdatesSourceStateEntity>().AsNoTracking()
-            .OrderBy(s => s.GameKey).ToListAsync(cancellationToken);
+        var db = scope.ServiceProvider.GetRequiredService<ToroDbContext>();
+        var states = await db.Set<UpdatesSourceStateEntity>().AsNoTracking().OrderBy(s => s.GameKey).ToListAsync(cancellationToken);
+        var followed = await db.Set<UpdatesSubscriptionEntity>().AsNoTracking().Where(s => s.Enabled).Select(s => s.GameKey).Distinct().ToListAsync(cancellationToken);
         var entries = new List<HealthEntry>();
         var now = clock.GetUtcNow();
         foreach (var game in catalog.Games)
         {
             var state = states.FirstOrDefault(s => s.Provider == game.Provider && s.GameKey == game.Key);
-            if (state?.LastAttemptAt is null)
-                continue; // not followed by any guild yet: nothing is requested, nothing to report
+            if (state?.LastAttemptAt is null || (game.NoticeCard is not null && !followed.Contains(game.Key)))
+                continue; // not followed by any guild (yet, or any more): nothing is requested, nothing to report
             var name = game.ShortName;
             var fresh = state.LastSuccessAt is { } ok && now - ok <= TimeSpan.FromHours(o.CatchUpHours);
+            if (state.ConsecutiveFailures == 0 && fresh && catalog.ProviderOf(game).Describe(state.ProviderState).FirstOrDefault(p => !p.Usable) is { } part)
+            {
+                // One of several sources is missing: the game is still followed, with less behind it.
+                entries.Add(new HealthEntry("updates.health.source", HealthState.Degraded, "updates.health.part", [name, part.Name, DiscordText.Timestamp(state.LastSuccessAt!.Value, 'R')]));
+                continue;
+            }
+
             entries.Add(state.ConsecutiveFailures == 0 && fresh
                 ? new HealthEntry("updates.health.source", HealthState.Healthy, "updates.health.ok", [name, DiscordText.Timestamp(state.LastSuccessAt!.Value, 'R')])
                 : new HealthEntry("updates.health.source", fresh ? HealthState.Degraded : HealthState.Unavailable, "updates.health.failing",

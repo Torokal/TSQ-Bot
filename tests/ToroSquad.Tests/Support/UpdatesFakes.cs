@@ -207,12 +207,13 @@ public sealed class UpdatesRig : IAsyncDisposable
     public static readonly DateTimeOffset Start = new(2026, 10, 1, 10, 0, 0, TimeSpan.Zero);
     private static readonly CancellationToken Ct = CancellationToken.None;
 
-    private UpdatesRig(TestHost host, SteamNewsServer steam, WowForum forum, ApnFeed apn, FakeUpdateProvider? fake, string dataDirectory)
+    private UpdatesRig(TestHost host, SteamNewsServer steam, WowForum forum, ApnFeed apn, AiResetServer aiResets, FakeUpdateProvider? fake, string dataDirectory)
     {
         Host = host;
         Steam = steam;
         Forum = forum;
         Apn = apn;
+        AiResets = aiResets;
         Fake = fake;
         DataDirectory = dataDirectory;
     }
@@ -222,6 +223,9 @@ public sealed class UpdatesRig : IAsyncDisposable
 
     /// <summary>The scripted All Patch Notes feed (Path of Exile 2).</summary>
     public ApnFeed Apn { get; }
+
+    /// <summary>The scripted sources of the AI limit resets.</summary>
+    public AiResetServer AiResets { get; }
 
     /// <summary>World of Warcraft: Forever runs in its beta profile (see <see cref="CreateAsync"/>).</summary>
     public bool WowBeta { get; private init; }
@@ -243,11 +247,12 @@ public sealed class UpdatesRig : IAsyncDisposable
     /// (<paramref name="shareWith"/>) keeps the profile of the rig it reopens unless <paramref name="extra"/> names one.
     /// </param>
     public static async Task<UpdatesRig> CreateAsync(string mode = "Live", Dictionary<string, string?>? extra = null, bool configure = true, bool fakeGame = false,
-        UpdatesRig? shareWith = null, Action<IServiceCollection>? replace = null, bool enterMode = true, bool? wowBeta = null)
+        UpdatesRig? shareWith = null, Action<IServiceCollection>? replace = null, bool enterMode = true, bool? wowBeta = null, AiResetServer? aiResets = null, DateTimeOffset? start = null)
     {
         var steam = new SteamNewsServer();
         var forum = new WowForum();
         var apn = new ApnFeed();
+        aiResets ??= new AiResetServer();
         var fake = fakeGame ? new FakeUpdateProvider() : null;
         var overrides = new Dictionary<string, string?> { ["Updates:Mode"] = mode };
         var beta = wowBeta ?? shareWith?.WowBeta ?? true;
@@ -262,11 +267,12 @@ public sealed class UpdatesRig : IAsyncDisposable
             overrides[k] = v;
         if (shareWith is not null)
             overrides["Bot:DataDirectory"] = shareWith.DataDirectory;
-        var host = await TestHost.CreateAsync(overrides, shareWith?.Now ?? Start, services =>
+        var host = await TestHost.CreateAsync(overrides, shareWith?.Now ?? start ?? Start, services =>
         {
             services.AddHttpClient(SteamNewsUpdateProvider.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => new ForwardingHandler(steam));
             services.AddHttpClient(BlizzardForumUpdateProvider.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => new ForwardingHandler(forum));
             services.AddHttpClient(AllPatchNotesUpdateProvider.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => new ForwardingHandler(apn));
+            services.AddHttpClient(AiResetUpdateProvider.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => new ForwardingHandler(aiResets));
             if (fake is not null)
             {
                 // Exactly what adding a game takes: one definition and (for a new source) one provider.
@@ -276,7 +282,7 @@ public sealed class UpdatesRig : IAsyncDisposable
 
             replace?.Invoke(services);
         });
-        var rig = new UpdatesRig(host, steam, forum, apn, fake, shareWith?.DataDirectory ?? host.Directory) { WowBeta = beta && !wowConfigured };
+        var rig = new UpdatesRig(host, steam, forum, apn, aiResets, fake, shareWith?.DataDirectory ?? host.Directory) { WowBeta = beta && !wowConfigured };
         rig.AllowChannel(Guild, Channel);
         if (enterMode)
             await rig.Poller.EnterModeAsync(Ct);

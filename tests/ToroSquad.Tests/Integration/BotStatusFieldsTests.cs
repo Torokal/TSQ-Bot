@@ -36,4 +36,27 @@ public sealed class BotStatusFieldsTests
         var act = () => DiscordConversions.ToEmbed(new MessageEmbed("TSQ Bot durumu", null, null, fields, "1.0.0 (abc1234)", null, 0x5865F2));
         act.Should().NotThrow("Discord.Net enforces the 6000-character embed total");
     }
+
+    [Fact]
+    public async Task With_every_game_followed_no_module_loses_its_line()
+    {
+        await using var rig = await AiResetRig.CreateAsync(plans: true);
+        foreach (var game in new[] { "deadlock", "poe2", "wow-forever" })
+            (await rig.Updates.ConfigAsync(c => c.SetGameEnabledAsync(TestHost.Admin(AiResetRig.Guild), game, true, CancellationToken.None))).Succeeded.Should().BeTrue();
+        await rig.NextAsync(TimeSpan.FromMinutes(30));
+        var services = rig.Updates.Host.Services;
+        var localizer = services.GetRequiredService<ILocalizer>();
+        var health = new List<EmbedField>();
+        foreach (var check in services.GetServices<IModuleHealthCheck>())
+            foreach (var entry in (await check.CheckAsync(CancellationToken.None)).Entries)
+                health.Add(BotCommands.HealthField(localizer, "tr", entry));
+        var overview = Enumerable.Range(0, 5).Select(i => new EmbedField("Genel " + i, "değer", true)).ToList();
+        (overview.Count + 1 + health.Count).Should().BeGreaterThan(BotCommands.MaxEmbedFields, "the case that would cut lines off");
+
+        var fields = BotCommands.StatusFields(overview, "Modüller", [("Oyunlar", "🟢 Açık")], health);
+
+        fields.Should().HaveCountLessThanOrEqualTo(BotCommands.MaxEmbedFields).And.OnlyContain(f => f.Value.Length <= 1024);
+        fields.Skip(6).SelectMany(f => f.Value.Split('\n').Select(v => (f.Name, v))).Should().BeEquivalentTo(health.SelectMany(h => h.Value.Split('\n').Select(v => (h.Name, v))));
+        FluentActions.Invoking(() => DiscordConversions.ToEmbed(new MessageEmbed("TSQ Bot durumu", null, null, fields, "1.0.0 (abc1234)", null, 0x5865F2))).Should().NotThrow();
+    }
 }

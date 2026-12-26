@@ -103,7 +103,7 @@ public enum RecoveryItemState
     /// <summary>Published before the guild's window for this game started (before it turned the game on): not posted unless allowed.</summary>
     BeforeWindow = 4,
 
-    /// <summary>No title, no publication time or no link of the provider's own form: never posted.</summary>
+    /// <summary>No title, no publication time, no link of the provider's own form, or an offer that has ended: never posted.</summary>
     Unusable = 5,
 }
 
@@ -137,7 +137,8 @@ public sealed class UpdatesRecovery(
     GameUpdateCatalog catalog,
     IOptions<UpdatesRecoveryOptions> recovery,
     IOptions<UpdatesOptions> options,
-    IOptions<DeliveryOptions> delivery)
+    IOptions<DeliveryOptions> delivery,
+    TimeProvider clock)
 {
     public UpdatesRecoveryOptions Options => recovery.Value;
 
@@ -199,7 +200,7 @@ public sealed class UpdatesRecovery(
         foreach (var subscription in subscriptions.Where(s => onlyGuild is null || s.GuildId == onlyGuild))
         {
             var config = await db.Set<UpdatesGuildConfigEntity>().AsNoTracking().FirstOrDefaultAsync(c => c.GuildId == subscription.GuildId, ct);
-            if (config?.ChannelId is null || config.Paused || !await gate.IsEnabledAsync(new GuildId(config.GuildId), UpdatesModule.ModuleIdTyped, ct))
+            if (config is null || config.Paused || UpdatesChannels.Of(game, config, subscription) is not { } channel || !await gate.IsEnabledAsync(new GuildId(config.GuildId), UpdatesModule.ModuleIdTyped, ct))
                 continue;
             DateTimeOffset? window = dryRun ? config.DryRunSince : config.LiveSince;
             if (subscription.EnabledAt is { } enabledAt && (window is null || enabledAt > window))
@@ -209,6 +210,7 @@ public sealed class UpdatesRecovery(
                     .Select(d => d.ExternalId).ToListAsync(ct))
                 .Concat(db.Set<UpdatesDeliveryEntity>().Local
                     .Where(d => d.GuildId == config.GuildId && d.Provider == game.Provider && d.GameKey == game.Key && d.Kind == kind).Select(d => d.ExternalId))
+                .Select(id => game.NoticeCard is null ? id : UpdateNotices.BaseId(id))
                 .ToHashSet(StringComparer.Ordinal);
 
             var ids = named ?? Proposal(game, provider, rows.Values, window);
@@ -219,13 +221,14 @@ public sealed class UpdatesRecovery(
                 var state = row is null ? RecoveryItemState.NotSeen
                     : delivered.Contains(id) ? RecoveryItemState.Delivered
                     : row.Classification != update ? RecoveryItemState.NotAnUpdate
-                    : row.Title is null || row.PublishedAt is null || !provider.IsCanonicalUrl(row.Url) ? RecoveryItemState.Unusable
+                    : row.Title is null || row.PublishedAt is null || !provider.IsCanonicalUrl(row.Url) ||
+                      (game.NoticeCard is not null && UpdateNotices.Live(UpdateNotices.Of(row), provider, clock.GetUtcNow()) is null) ? RecoveryItemState.Unusable
                     : (window is null || row.PublishedAt < window) && !(o.AllowBeforeWindow && named is not null) ? RecoveryItemState.BeforeWindow
                     : RecoveryItemState.Ready;
                 planned.Add(new RecoveryItem(id, row?.Title, row?.PublishedAt, state));
             }
 
-            guilds.Add(new RecoveryGuildPlan(config.GuildId, subscription.ChannelId ?? config.ChannelId.Value, window, delivered.Count, planned));
+            guilds.Add(new RecoveryGuildPlan(config.GuildId, channel, window, delivered.Count, planned));
         }
 
         return new RecoveryPlan(game, o.Apply, named is null, dryRun, guilds);

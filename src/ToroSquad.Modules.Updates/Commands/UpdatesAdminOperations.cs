@@ -70,7 +70,8 @@ public sealed class UpdatesAdminOperations(UpdatesConfigService config) : IAdmin
         if (reuse is not null)
             call.UpdateDraft(state);
         var text = state.Channel is { } channel ? call.T("admin.updates.game-channel.game", AdminForms.Mention(channel)) : call.T("admin.updates.game-channel.game_common");
-        return AdminForms.ChooseAsync(call, text, GameAction, config.RegisteredGames.Select(g => (GameLabel(g), g.Key, false)), state, reuse: reuse);
+        // Going back to the common channel is offered only for games that may post there.
+        return AdminForms.ChooseAsync(call, text, GameAction, config.RegisteredGames.Where(g => state.Channel is not null || !g.RequiresOwnChannel).Select(g => (GameLabel(g), g.Key, false)), state, reuse: reuse);
     }
 
     private async Task OnGameChannelFormAsync(AdminCall call, string action)
@@ -166,7 +167,8 @@ public sealed class UpdatesAdminOperations(UpdatesConfigService config) : IAdmin
         }
 
         var lines = status.Games.Select(g => call.T(g.Enabled ? "updates.games.line_on" : "updates.games.line_off",
-            g.Game.DisplayName, g.ProviderName, g.Game.Key) + (g.ChannelId is { } own ? call.T("updates.games.own_channel", AdminForms.Mention(own)) : ""));
+            g.Game.DisplayName, g.ProviderName, g.Game.Key) + (g.ChannelId is { } own ? call.T("updates.games.own_channel", AdminForms.Mention(own))
+                : g.Game.RequiresOwnChannel ? call.T("updates.games.own_channel_needed") : ""));
         await call.ReplyEmbedAsync(new MessageEmbed(call.T("updates.games.title"), string.Join("\n", lines) + "\n\n" + call.T("updates.games.hint"),
             null, [], null, null, ToroInteractionModule.NeutralColor));
     }
@@ -191,6 +193,10 @@ public sealed class UpdatesAdminOperations(UpdatesConfigService config) : IAdmin
         if (status.Paused)
             channel += " · " + call.T("updates.status.paused");
         var followed = status.Games.Where(g => g.Enabled).Select(g => g.Game.DisplayName).ToList();
+        var games = followed.Count == 0 ? call.T("updates.status.games_none") : string.Join(", ", followed);
+        var ready = status.Games.Where(g => g is { Enabled: false, ChannelId: not null } && g.Game.RequiresOwnChannel).Select(g => g.Game.ShortName + " → " + AdminForms.Mention(g.ChannelId!.Value)).ToList();
+        if (ready.Count > 0)
+            games += "\n" + call.T("updates.status.games_ready", string.Join(", ", ready));
         var fields = new List<EmbedField>
         {
             new(call.T("updates.status.mode"), call.T(status.Mode switch
@@ -201,7 +207,7 @@ public sealed class UpdatesAdminOperations(UpdatesConfigService config) : IAdmin
             }), true),
             new(call.T("updates.status.module"), call.T(status.ModuleEnabled ? "modules.state_on" : "modules.state_off"), true),
             new(call.T("updates.status.channel"), channel, true),
-            new(call.T("updates.status.games"), followed.Count == 0 ? call.T("updates.status.games_none") : string.Join(", ", followed), false),
+            new(call.T("updates.status.games"), Clip(games, DiscordLimits.EmbedFieldValueMax), false),
         };
         foreach (var game in status.Games.Where(g => g.Enabled).Take(DiscordLimits.EmbedFieldsMax - fields.Count))
         {
@@ -212,10 +218,13 @@ public sealed class UpdatesAdminOperations(UpdatesConfigService config) : IAdmin
                     source.NextPollAt is { } next ? DiscordText.Timestamp(next, 'R') : "—")
                 : call.T("updates.status.source_never");
             var discovered = game.LastDiscovered is { Title: { } title } item
-                ? call.T("updates.status.discovered_value", DiscordText.Untrusted(title, 120), DiscordText.Timestamp(item.PublishedAt ?? item.FirstSeenAt, 'R'))
+                ? call.T("updates.status.discovered_value", game.Game.NoticeCard is { } style && UpdateNotices.Of(item) is { } notice
+                        ? UpdateNoticeCard.Title(game.Game, style, notice, call.T)
+                        : DiscordText.Untrusted(title, 120), DiscordText.Timestamp(item.PublishedAt ?? item.FirstSeenAt, 'R'))
                 : call.T("updates.status.discovered_none");
             var card = game.LastCardAt is { } at ? DiscordText.Timestamp(at, 'R') : "—";
-            var where = game.ChannelId is { } own ? call.T("updates.status.game_channel", AdminForms.Mention(own)) + "\n" : "";
+            var where = game.ChannelId is { } own ? call.T("updates.status.game_channel", AdminForms.Mention(own)) + "\n"
+                : game.Game.RequiresOwnChannel ? call.T("updates.status.game_channel_missing") + "\n" : "";
             var scope = call.T("updates.status.scope_value", game.Game.ProviderGameId, game.Game.WatchedThreadIds.Count == 0 ? "—" : string.Join(", ", game.Game.WatchedThreadIds));
             fields.Add(new(call.T("updates.status.game", game.Game.DisplayName, game.ProviderName),
                 Clip(where + scope + "\n" + poll + "\n" + discovered + "\n" + call.T("updates.status.card_value", card), DiscordLimits.EmbedFieldValueMax), false));
@@ -240,11 +249,35 @@ public sealed class UpdatesAdminOperations(UpdatesConfigService config) : IAdmin
             return;
         }
 
-        var lines = checks.Select(c => $"{Icon(c.State)} **{call.T(c.LabelKey)}** — {call.T(c.DetailKey, c.Args.ToArray())}");
         var failed = checks.Count(c => c.State == UpdatesCheckState.Problem);
-        var summary = call.T(failed == 0 ? "updates.doctor.summary_ok" : "updates.doctor.summary_failed", failed);
-        await call.ReplyEmbedAsync(new MessageEmbed(call.T("updates.doctor.title"), Clip(summary + "\n\n" + string.Join("\n", lines), DiscordLimits.EmbedDescriptionMax),
-            null, [], null, null, failed == 0 ? ToroInteractionModule.NeutralColor : ToroInteractionModule.WarningColor));
+        var lines = new List<string> { call.T(failed == 0 ? "updates.doctor.summary_ok" : "updates.doctor.summary_failed", failed), "" };
+        lines.AddRange(checks.Select(c => $"{Icon(c.State)} **{call.T(c.LabelKey)}** — {call.T(c.DetailKey, c.Args.ToArray())}"));
+        // One message as long as it fits; with many games as many as it takes, so no game's lines are cut off.
+        foreach (var page in Pages(lines, DiscordLimits.EmbedDescriptionMax))
+            await call.ReplyEmbedAsync(new MessageEmbed(call.T("updates.doctor.title"), page, null, [], null, null, failed == 0 ? ToroInteractionModule.NeutralColor : ToroInteractionModule.WarningColor));
+    }
+
+    /// <summary>The lines in as few texts of at most <paramref name="max"/> characters as possible, in order and never split within a line.</summary>
+    public static IReadOnlyList<string> Pages(IEnumerable<string> lines, int max)
+    {
+        var pages = new List<string>();
+        var page = "";
+        foreach (var line in lines.Select(l => Clip(l, max)))
+        {
+            if (page.Length > 0 && page.Length + 1 + line.Length > max)
+            {
+                pages.Add(page);
+                page = line;
+            }
+            else
+            {
+                page = page.Length == 0 ? line : page + "\n" + line;
+            }
+        }
+
+        if (page.Length > 0)
+            pages.Add(page);
+        return pages;
     }
 
     private static string GameLabel(GameUpdateDefinition game) => game.DisplayName + " — " + game.Key;

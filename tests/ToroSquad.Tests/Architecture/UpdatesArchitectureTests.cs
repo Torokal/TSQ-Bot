@@ -147,6 +147,8 @@ public sealed partial class UpdatesArchitectureTests
         var steam = Path.Combine("Providers", "SteamNewsUpdateProvider.cs");
         var forumAddresses = Path.Combine("Providers", "BlizzardForumParser.cs");
         var feedAddresses = Path.Combine("Providers", "AllPatchNotesFeed.cs");
+        var resetAddresses = Path.Combine("Providers", "AiResetSources.cs");
+        var postLinks = Path.Combine("Domain", "Resets", "XPost.cs");
         foreach (var file in SourceFiles(Root()))
         {
             var relative = Path.GetRelativePath(Root(), file);
@@ -159,6 +161,11 @@ public sealed partial class UpdatesArchitectureTests
                 code.Should().NotContain("forums.blizzard.com", relative);
             if (relative != feedAddresses)
                 code.Should().NotContain("allpatchnotes.com", relative);
+            if (relative != resetAddresses)
+                code.Should().NotContain("reset-tracker.com", relative).And.NotContain("claude-resets.com", relative);
+            // Links to posts are written in one place, and nothing in that place (or the whole domain) can make a request.
+            if (relative != postLinks)
+                code.Should().NotContain("x.com/", relative).And.NotContain("twitter.com", relative);
             code.Should().NotContain("GetStringAsync", relative).And.NotContain("GetStreamAsync", relative).And.NotContain("GetByteArrayAsync", relative);
             code.Should().NotContain("https://partner.steam-api.com", relative).And.NotContain("Authorization", relative).And.NotContain("&key=", relative).And.NotContain("?key=", relative)
                 .And.NotContain("api_key", relative).And.NotContain("battle.net", relative, "a build number alone is not an update: no version endpoint is read");
@@ -186,6 +193,16 @@ public sealed partial class UpdatesArchitectureTests
         feedCode.Should().NotContain("\"description\"", "the feed's description is an AI summary: it is not read");
         feedCode.Should().Contain("DtdProcessing = DtdProcessing.Prohibit").And.Contain("XmlResolver = null");
 
+        // The reset compilers: exactly three fixed addresses, and no address is ever built from an answer.
+        var resetCode = File.ReadAllText(Path.Combine(Root(), resetAddresses));
+        Regex.Matches(resetCode, @"new\([^)]*https://[^)]*\)").Select(m => m.Value).Should().Equal(
+            "new(\"https://\" + TrackerName + \"/api/v1/resets.json\")", "new(\"https://\" + TrackerName + \"/api/v1/status.json\")", "new(\"https://\" + CatalogName + \"/api/resets\")");
+        resetCode.Should().Contain("public const string TrackerName = \"reset-tracker.com\";").And.Contain("public const string CatalogName = \"claude-resets.com\";");
+        var resetProvider = File.ReadAllText(Path.Combine(Root(), "Providers", "AiResetUpdateProvider.cs"));
+        resetProvider.Should().NotContain("new Uri(").And.NotContain("https://");
+        Regex.Matches(resetProvider, @"http\.Get[A-Za-z]*\(").Should().ContainSingle();
+        resetProvider.Should().Contain("http.GetJsonAsync(HttpClientName, endpoint.Address, endpoint.ETag, cancellationToken)");
+
         var src = Path.Combine(CommandManifestTests.RepoRoot(), "src");
         foreach (var file in SourceFiles(src).Where(f => !f.StartsWith(Root(), StringComparison.Ordinal)))
         {
@@ -194,9 +211,37 @@ public sealed partial class UpdatesArchitectureTests
             code.Should().NotContain("api.steampowered.com", name);
             code.Should().NotContain("allpatchnotes.com", name);
             if (!name.EndsWith("ToroHost.cs", StringComparison.Ordinal)) // the /bot about attribution link
-                code.Should().NotContain("forums.blizzard.com", name);
+                code.Should().NotContain("forums.blizzard.com", name).And.NotContain("reset-tracker.com", name).And.NotContain("claude-resets.com", name);
         }
     }
+
+    /// <summary>
+    /// What an AI entry may post is decided by definition properties, not by its name: the shared code has no branch per
+    /// product, and an entry of this kind always needs a channel of its own.
+    /// </summary>
+    [Fact]
+    public void Ai_products_are_named_only_by_their_definitions_and_always_need_their_own_channel()
+    {
+        foreach (var file in SourceFiles(Root()))
+        {
+            var relative = Path.GetRelativePath(Root(), file);
+            if (relative.StartsWith("Application", StringComparison.Ordinal) || relative.StartsWith("Commands", StringComparison.Ordinal) || relative.StartsWith("Persistence", StringComparison.Ordinal) ||
+                relative == Path.Combine("Domain", "GameUpdate.cs") || relative == Path.Combine("Domain", "UpdateNotice.cs"))
+                ProductName().IsMatch(StripComments(File.ReadAllText(file))).Should().BeFalse($"{relative} must not name a product");
+        }
+
+        var definitions = typeof(ToroSquad.Modules.Updates.Domain.GameUpdateDefinition).Assembly.GetTypes().Where(t => t.Namespace == "ToroSquad.Modules.Updates.Domain.Games")
+            .SelectMany(t => t.GetProperties(BindingFlags.Public | BindingFlags.Static)).Where(p => p.PropertyType == typeof(ToroSquad.Modules.Updates.Domain.GameUpdateDefinition))
+            .Select(p => (ToroSquad.Modules.Updates.Domain.GameUpdateDefinition)p.GetValue(null)!).ToList();
+        definitions.Where(d => d.NoticeCard is not null).Select(d => d.Key).Should().BeEquivalentTo("codex-limits", "claude-limits", "antigravity");
+        definitions.Should().OnlyContain(d => d.RequiresOwnChannel == (d.NoticeCard != null) && d.Key.Length <= 16 && d.Provider.Length <= 16);
+        definitions.Select(d => (d.Provider, d.OutboxScope ?? d.ProviderGameId)).Should().OnlyHaveUniqueItems();
+    }
+
+    private static string StripComments(string code) => Regex.Replace(code, @"//[^\r\n]*", "");
+
+    [GeneratedRegex(@"(?i)codex|claude|antigravity|gemini|anthropic|openai")]
+    private static partial Regex ProductName();
 
     [Fact]
     public void The_post_text_is_neither_stored_nor_logged()
@@ -279,7 +324,7 @@ public sealed partial class UpdatesArchitectureTests
         catalog.Get("tr", "updates.card.footer", "Steam").Should().Be("Kaynak: Steam");
         catalog.Get("tr", "updates.card.read_blizzard").Should().Be("Blizzard Forumunda Güncelleme Notlarını Gör");
         catalog.Get("tr", "updates.card.more", 12).Should().Be("… ve 12 değişiklik daha");
-        foreach (var key in new[] { "about.attr.steam", "about.attr.steam_terms", "about.attr.blizzard_forum", "about.attr.blizzard_forum_terms" })
+        foreach (var key in new[] { "about.attr.steam", "about.attr.steam_terms", "about.attr.blizzard_forum", "about.attr.blizzard_forum_terms", "about.attr.claude_resets", "about.attr.reset_tracker", "about.attr.reset_tracker_terms" })
             tr.Should().ContainKey(key);
     }
 
@@ -300,10 +345,10 @@ public sealed partial class UpdatesArchitectureTests
     [GeneratedRegex(@"https://[^""\s{]*")]
     private static partial Regex HttpsLiteral();
 
-    [GeneratedRegex(@"\b(Steam(News|Parse)|BlizzardForum|AllPatchNotes|Forum(Html|Post|Thread|Parse|Block|List|Heading|Paragraph)|ProviderHttp)[A-Za-z]*\b")]
+    [GeneratedRegex(@"\b(Steam(News|Parse)|BlizzardForum|AllPatchNotes|Forum(Html|Post|Thread|Parse|Block|List|Heading|Paragraph)|ProviderHttp|AiReset(Sources|Parse|Tracker|Status|Catalog|Update|Options))[A-Za-z]*\b")]
     private static partial Regex SteamIdentifier();
 
-    [GeneratedRegex(@"\b(Cs2|WowForever|PathOfExile2)(Game|UpdateClassifier|Settings)\b")]
+    [GeneratedRegex(@"\b(Cs2|WowForever|PathOfExile2|AiReset)(Games?|UpdateClassifier|Settings)\b")]
     private static partial Regex GameIdentifier();
 
     [GeneratedRegex(@"(?<![0-9])[0-9]{17,20}(?![0-9])")]

@@ -317,6 +317,42 @@ public sealed class TsqAdminCommandTests
     }
 
     [Fact]
+    public async Task With_every_game_followed_the_updates_doctor_cuts_nothing_off_and_status_names_what_is_only_prepared()
+    {
+        await using var rig = await AiResetRig.CreateAsync();
+        var host = rig.Updates.Host;
+        var admin = TestHost.Admin(AiResetRig.Guild);
+        foreach (var game in new[] { "deadlock", "poe2", "wow-forever" })
+            (await rig.Updates.ConfigAsync(c => c.SetGameEnabledAsync(admin, game, true, CancellationToken.None))).Succeeded.Should().BeTrue();
+        await rig.NextAsync(TimeSpan.FromMinutes(30));
+        var checks = (await rig.Updates.ConfigAsync(c => c.DoctorAsync(admin, CancellationToken.None))).Checks;
+        var doctor = await RunAsync(host, admin, "updates", "doctor");
+        doctor.Sent.Should().OnlyContain(s => s.Ephemeral);
+        doctor.Embeds.Should().OnlyContain(e => e.Description!.Length <= DiscordLimits.EmbedDescriptionMax && e.Title == "TSQ Bot Updates tanı raporu");
+        var lines = string.Join("\n", doctor.Embeds.Select(e => e.Description)).Split('\n');
+        lines.Count(l => l.Contains("** — ", StringComparison.Ordinal)).Should().Be(checks.Count, "every check has its line");
+        foreach (var name in new[] { "Counter-Strike 2", "Codex", "Claude", "Antigravity", "Deadlock", "Path of Exile 2", "World of Warcraft: Forever" })
+            lines.Should().Contain(l => l.Contains(name, StringComparison.Ordinal));
+
+        (await rig.Updates.ConfigAsync(c => c.SetGameEnabledAsync(admin, AiResetRig.Claude, false, CancellationToken.None))).Succeeded.Should().BeTrue();
+        var status = (await RunAsync(host, admin, "updates", "status")).Embeds.Should().ContainSingle().Subject;
+        status.Fields.Count.Should().BeLessThanOrEqualTo(DiscordLimits.EmbedFieldsMax);
+        status.Fields.Should().OnlyContain(f => f.Value.Length <= DiscordLimits.EmbedFieldValueMax);
+        status.Fields.Should().Contain(f => f.Value.Contains("Claude → <#" + AiResetRig.Target.Value + ">", StringComparison.Ordinal), "its channel is chosen, but it is off");
+    }
+
+    [Fact]
+    public void Doctor_pages_keep_every_line_whole_and_in_order()
+    {
+        var lines = Enumerable.Range(0, 60).Select(i => i + ":" + new string('x', 40 + (i * 7 % 150))).ToList();
+        var pages = UpdatesAdminOperations.Pages(lines, 1000);
+        pages.Should().HaveCountGreaterThan(3).And.OnlyContain(p => p.Length <= 1000);
+        string.Join("\n", pages).Split('\n').Should().Equal(lines);
+        UpdatesAdminOperations.Pages(["short", new string('y', 5000)], 1000).Should().HaveCount(2).And.OnlyContain(p => p.Length <= 1000);
+        UpdatesAdminOperations.Pages([], 1000).Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Updates_operations_run_through_the_router_and_games_are_picked_from_the_registered_ones()
     {
         await using var host = await TestHost.CreateAsync();
@@ -337,14 +373,14 @@ public sealed class TsqAdminCommandTests
 
         var enable = await RunAsync(host, admin, "updates", "game-enable");
         enable.Sent.Should().OnlyContain(s => s.Ephemeral);
-        enable.SelectValues().Should().Equal(["cs2", "deadlock", "poe2", "wow-forever"], "every registered game, and nothing else");
+        enable.SelectValues().Should().Equal(["antigravity", "claude-limits", "codex-limits", "cs2", "deadlock", "poe2", "wow-forever"], "every registered game, and nothing else");
         (await UpdatesStatusAsync(host))!.Games.Should().OnlyContain(g => !g.Enabled, "nothing is saved by opening the picker");
         (await FormAsync(host, admin, DraftId(enable.AllCustomIds()[0]), UpdatesAdminOperations.GameAction, Selected("wow-forever"))).Updates.Should().ContainSingle()
             .Which.Text.Should().Contain("World of Warcraft: Forever güncellemeleri açıldı");
         var enableCs2 = await RunAsync(host, admin, "updates", "game-enable");
         (await FormAsync(host, admin, DraftId(enableCs2.AllCustomIds()[0]), UpdatesAdminOperations.GameAction, Selected("cs2"))).Updates.Should().ContainSingle()
             .Which.Text.Should().Contain("Counter-Strike 2 güncellemeleri açıldı");
-        (await UpdatesStatusAsync(host))!.Games.Select(g => (g.Game.Key, g.Enabled)).Should().Equal(("cs2", true), ("deadlock", false), ("poe2", false), ("wow-forever", true));
+        (await UpdatesStatusAsync(host))!.Games.Select(g => (g.Game.Key, g.Enabled)).Should().Equal(("antigravity", false), ("claude-limits", false), ("codex-limits", false), ("cs2", true), ("deadlock", false), ("poe2", false), ("wow-forever", true));
         (await RunAsync(host, admin, "updates", "games")).Embeds.Single().Description.Should().Contain("`cs2` — açık").And.Contain("`wow-forever` — açık");
 
         var preview = await RunAsync(host, admin, "updates", "preview");
@@ -359,7 +395,7 @@ public sealed class TsqAdminCommandTests
         var disable = await RunAsync(host, admin, "updates", "game-disable");
         (await FormAsync(host, admin, DraftId(disable.AllCustomIds()[0]), UpdatesAdminOperations.GameAction, Selected("cs2"))).Updates.Should().ContainSingle()
             .Which.Text.Should().Contain("kapatıldı");
-        (await UpdatesStatusAsync(host))!.Games.Select(g => (g.Game.Key, g.Enabled)).Should().Equal(("cs2", false), ("deadlock", false), ("poe2", false), ("wow-forever", true));
+        (await UpdatesStatusAsync(host))!.Games.Select(g => (g.Game.Key, g.Enabled)).Should().Equal(("antigravity", false), ("claude-limits", false), ("codex-limits", false), ("cs2", false), ("deadlock", false), ("poe2", false), ("wow-forever", true));
         var member = await RunAsync(host, TestHost.Member(Guild), "updates", "game-enable");
         member.Text.Should().Contain("yetki");
         member.AllCustomIds().Should().BeEmpty("a member does not even get the picker");
@@ -400,7 +436,7 @@ public sealed class TsqAdminCommandTests
         // With kanal: the game is picked next, and only then anything is saved.
         var withChannel = await RunAsync(host, admin, "updates", "game-channel", new AdminArgs(Own, null, null, null), AdminFields.Channel);
         withChannel.Sent.Should().OnlyContain(s => s.Ephemeral);
-        withChannel.SelectValues().Should().Equal("cs2", "deadlock", "poe2", "wow-forever");
+        withChannel.SelectValues().Should().Equal("antigravity", "claude-limits", "codex-limits", "cs2", "deadlock", "poe2", "wow-forever");
         (await OwnChannelAsync("wow-forever")).Should().BeNull("nothing is saved by opening the picker");
         var draft = DraftId(withChannel.AllCustomIds()[0]);
         (await FormAsync(host, admin, draft, UpdatesAdminOperations.GameAction, Selected("dota2"))).Text.Should().Contain("desteklenmiyor", "a forged value is not a registered game");
@@ -451,7 +487,7 @@ public sealed class TsqAdminCommandTests
         });
         var admin = TestHost.Admin(Guild);
         foreach (var operation in new[] { "game-enable", "game-disable", "preview" })
-            (await RunAsync(host, admin, "updates", operation)).SelectValues().Should().Equal(["cs2", "deadlock", "fakegame", "poe2", "wow-forever"], operation);
+            (await RunAsync(host, admin, "updates", operation)).SelectValues().Should().Equal(["antigravity", "claude-limits", "codex-limits", "cs2", "deadlock", "fakegame", "poe2", "wow-forever"], operation);
 
         var open = await RunAsync(host, admin, "updates", "game-enable");
         var draft = DraftId(open.AllCustomIds()[0]);
@@ -460,7 +496,7 @@ public sealed class TsqAdminCommandTests
         (await UpdatesStatusAsync(host))!.Games.Should().OnlyContain(g => !g.Enabled);
 
         (await FormAsync(host, admin, draft, UpdatesAdminOperations.GameAction, Selected("fakegame"))).Updates.Should().ContainSingle().Which.Text.Should().Contain("Fake Game güncellemeleri açıldı");
-        (await UpdatesStatusAsync(host))!.Games.Select(g => (g.Game.Key, g.Enabled)).Should().Equal(("cs2", false), ("deadlock", false), ("fakegame", true), ("poe2", false), ("wow-forever", false));
+        (await UpdatesStatusAsync(host))!.Games.Select(g => (g.Game.Key, g.Enabled)).Should().Equal(("antigravity", false), ("claude-limits", false), ("codex-limits", false), ("cs2", false), ("deadlock", false), ("fakegame", true), ("poe2", false), ("wow-forever", false));
         (await FormAsync(host, admin, draft, UpdatesAdminOperations.GameAction, Selected("cs2"))).Text.Should().Contain("artık geçerli değil", "a second click does not run it again");
         (await UpdatesStatusAsync(host))!.Games.Single(g => g.Game.Key == "cs2").Enabled.Should().BeFalse();
 

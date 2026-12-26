@@ -15,6 +15,18 @@ namespace ToroSquad.Modules.Updates.Application;
 /// <summary>What one round for one game changed (logs, status and tests).</summary>
 public sealed record UpdatesRoundSummary(int Items, int NewItems, int Updates, int Staged, int Edits, bool BaselineEstablished);
 
+/// <summary>Where a guild's cards of a game go — the one answer planning, polling, delivery, recovery and status use.</summary>
+public static class UpdatesChannels
+{
+    /// <summary>
+    /// The game's own channel when it has one, the guild's Updates channel otherwise — except for a game that posts only to
+    /// a channel of its own (<see cref="GameUpdateDefinition.RequiresOwnChannel"/>): without one there is no channel (null), and
+    /// nothing is requested, planned or sent for it. The guild's Updates channel is the precondition of the module for both.
+    /// </summary>
+    public static ulong? Of(GameUpdateDefinition game, UpdatesGuildConfigEntity? config, UpdatesSubscriptionEntity? subscription) =>
+        config?.ChannelId is not { } common ? null : subscription?.ChannelId ?? (game.RequiresOwnChannel ? null : common);
+}
+
 /// <summary>The delivery window of a guild: when a mode's window starts, and the one rule for mode changes.</summary>
 public static class UpdatesWindow
 {
@@ -67,7 +79,7 @@ public static class UpdatesWindow
 /// </list>
 /// The only class of this module that writes to the outbox.
 /// </summary>
-public sealed class UpdatesPlanner(
+public sealed partial class UpdatesPlanner(
     ToroDbContext db,
     INotificationOutbox outbox,
     IModuleGate gate,
@@ -210,7 +222,8 @@ public sealed class UpdatesPlanner(
                 .Take(rule.MaxThreads).ToList();
         }
 
-        return threads.Count == 0 && since is null ? UpdateFetchContext.None : new UpdateFetchContext(threads, since);
+        var context = threads.Count == 0 && since is null ? UpdateFetchContext.None : new UpdateFetchContext(threads, since);
+        return game.NoticeCard is null ? context : await WithKnownPostsAsync(game, context, ct);
     }
 
     /// <summary>Upper bound of recent update posts looked at to find the threads to follow.</summary>
@@ -237,10 +250,11 @@ public sealed class UpdatesPlanner(
                             join c in db.Set<UpdatesGuildConfigEntity>().AsNoTracking() on s.GuildId equals c.GuildId
                             where s.GameKey == game.Key && s.Enabled && c.ChannelId != null && !c.Paused
                             orderby s.GuildId
-                            select s.GuildId).ToListAsync(ct);
+                            select new { Config = c, Subscription = s }).ToListAsync(ct);
         foreach (var guild in guilds)
         {
-            if (await gate.IsEnabledAsync(new GuildId(guild), UpdatesModule.ModuleIdTyped, ct))
+            if (UpdatesChannels.Of(game, guild.Config, guild.Subscription) is not null &&
+                await gate.IsEnabledAsync(new GuildId(guild.Config.GuildId), UpdatesModule.ModuleIdTyped, ct))
                 return true;
         }
 
@@ -258,6 +272,8 @@ public sealed class UpdatesPlanner(
         state.LastAttemptAt = now;
         state.LastHttpStatus = result.HttpStatus;
         state.NextPollAt = nextPollAt;
+        if (result.ProviderState is { Length: <= UpdateFetchResult.ProviderStateMax } providerState)
+            state.ProviderState = providerState;
 
         var items = result.Items;
         var outcome = result.Outcome;
@@ -286,7 +302,8 @@ public sealed class UpdatesPlanner(
                 if (!known.TryGetValue(item.ExternalId, out var row))
                 {
                     var verdict = game.Classifier.Classify(item);
-                    var baseline = establishing || (state.PrunedThroughPublishedAt is { } watermark && item.PublishedAt is { } published && published <= watermark);
+                    var baseline = establishing || (state.PrunedThroughPublishedAt is { } watermark && item.PublishedAt is { } published && published <= watermark) ||
+                                   item.IsHistory || IsOldNotice(item, now);
                     row = new UpdatesItemEntity
                     {
                         Provider = game.Provider,
@@ -294,7 +311,7 @@ public sealed class UpdatesPlanner(
                         ExternalId = item.ExternalId,
                         Url = item.CanonicalUrl,
                         Title = item.Title,
-                        Highlights = UpdateHighlightsJson.Serialize(item.Highlights),
+                        Highlights = Stored(item),
                         PublishedAt = item.PublishedAt,
                         FirstSeenAt = now,
                         LastSeenAt = now,
@@ -326,15 +343,27 @@ public sealed class UpdatesPlanner(
                 {
                     // Still listed: what retention dropped is known again.
                     row.Title = item.Title;
-                    row.Highlights = UpdateHighlightsJson.Serialize(item.Highlights);
+                    row.Highlights = Stored(item);
                 }
 
                 if (row.ContentHash == hash)
+                {
+                    if (item.Notice is not null)
+                        row.Highlights = Stored(item); // what identifies the event can change without anything visible
                     continue;
+                }
+
                 var again = game.Classifier.Classify(item);
+                if (BecameReal(row, item.Notice, again.Classification, state.BaselineAt))
+                {
+                    row.FirstSeenAt = now;
+                    row.Baseline = false;
+                    logger.LogInformation("{Game} post {Post} was only planned or held back and is confirmed now ({Reason})", game.Key, item.ExternalId, again.Reason);
+                }
+
                 row.Url = item.CanonicalUrl;
                 row.Title = item.Title;
-                row.Highlights = UpdateHighlightsJson.Serialize(item.Highlights);
+                row.Highlights = Stored(item);
                 row.PublishedAt = item.PublishedAt;
                 row.ContentHash = hash;
                 row.ContentChangedAt = now;
@@ -384,12 +413,51 @@ public sealed class UpdatesPlanner(
         state.ConsecutiveFailures = 0;
         state.SourceCacheSeconds = result.CacheLifetime is { } lifetime ? (int)Math.Min(lifetime.TotalSeconds, int.MaxValue) : null;
 
-        var (staged, edits) = state.BaselineAt is null ? (0, 0) : await PlanDeliveriesAsync(game, state, changed, now, ct);
+        var (staged, edits) = state.BaselineAt is null ? (0, 0)
+            : game.NoticeCard is null ? await PlanDeliveriesAsync(game, state, changed, now, ct)
+            : await PlanNoticesAsync(game, state, now, ct);
         if (state.BaselineAt is not null && recovery.AppliesTo(game) && recovery.Options is { Apply: true, Items.Length: > 0 } && EffectiveMode != UpdatesMode.Off)
             staged += await RecoverAsync(game, state, now, ct);
         await PruneAsync(game, state, now, ct);
         await db.SaveChangesAsync(ct);
         return new UpdatesRoundSummary(outcome == UpdateFetchOutcome.Ok ? items.Count : 0, newItems, state.LastUpdateCount, staged, edits, baselineNow);
+    }
+
+    /// <summary>What is kept with a post besides its title: its notice, or its excerpt.</summary>
+    private static string? Stored(GameUpdateCandidate item) => item.Notice is { } notice ? UpdateNoticeJson.Serialize(notice) : UpdateHighlightsJson.Serialize(item.Highlights);
+
+    /// <summary>A guild that gets this game's cards now: where to, in which language, and from when on.</summary>
+    private sealed record Target(GuildId Guild, ChannelId Channel, string Language, DateTimeOffset Since);
+
+    /// <summary>
+    /// Every guild that follows the game now (module on, a channel for the game, not paused, game on), with its window: the
+    /// running mode's, or the moment the game was turned on when that is later.
+    /// </summary>
+    private async Task<List<Target>> TargetsAsync(GameUpdateDefinition game, UpdatesMode mode, DateTimeOffset now, CancellationToken ct)
+    {
+        var targets = new List<Target>();
+        foreach (var subscription in await db.Set<UpdatesSubscriptionEntity>().Where(s => s.GameKey == game.Key && s.Enabled).OrderBy(s => s.GuildId).ToListAsync(ct))
+        {
+            var config = await db.Set<UpdatesGuildConfigEntity>().FirstOrDefaultAsync(c => c.GuildId == subscription.GuildId, ct);
+            if (config is null || config.Paused || UpdatesChannels.Of(game, config, subscription) is not { } channel)
+                continue;
+            var guild = new GuildId(config.GuildId);
+            if (!await gate.IsEnabledAsync(guild, UpdatesModule.ModuleIdTyped, ct))
+                continue;
+            UpdatesWindow.Enter(config, mode, now);
+            var language = (await guildSettings.GetAsync(guild, ct)).Language;
+            DateTimeOffset since;
+            if (mode == UpdatesMode.DryRun)
+                since = config.DryRunSince ??= now;
+            else
+                since = config.LiveSince ??= now;
+            var enabledAt = subscription.EnabledAt ??= now;
+            if (enabledAt > since)
+                since = enabledAt;
+            targets.Add(new Target(guild, new ChannelId(channel), language, since));
+        }
+
+        return targets;
     }
 
     private async Task<(int Staged, int Edits)> PlanDeliveriesAsync(GameUpdateDefinition game, UpdatesSourceStateEntity state, IReadOnlyList<string> changed, DateTimeOffset now, CancellationToken ct)
@@ -409,29 +477,11 @@ public sealed class UpdatesPlanner(
         var deliveries = db.Set<UpdatesDeliveryEntity>();
         const int update = (int)UpdateClassification.Update;
 
-        foreach (var subscription in await db.Set<UpdatesSubscriptionEntity>().Where(s => s.GameKey == game.Key && s.Enabled).OrderBy(s => s.GuildId).ToListAsync(ct))
+        foreach (var (guild, channel, language, since) in await TargetsAsync(game, mode, now, ct))
         {
-            var config = await db.Set<UpdatesGuildConfigEntity>().FirstOrDefaultAsync(c => c.GuildId == subscription.GuildId, ct);
-            if (config?.ChannelId is null || config.Paused)
-                continue;
-            var guild = new GuildId(config.GuildId);
-            if (!await gate.IsEnabledAsync(guild, UpdatesModule.ModuleIdTyped, ct))
-                continue;
-            UpdatesWindow.Enter(config, mode, now);
-            // The game's own channel when it has one, the guild's Updates channel otherwise.
-            var channel = new ChannelId(subscription.ChannelId ?? config.ChannelId.Value);
-            var language = (await guildSettings.GetAsync(guild, ct)).Language;
-            DateTimeOffset since;
-            if (dryRun)
-                since = config.DryRunSince ??= now;
-            else
-                since = config.LiveSince ??= now;
-            var enabledAt = subscription.EnabledAt ??= now;
-            if (enabledAt > since)
-                since = enabledAt;
-
+            var guildId = guild.Value;
             var delivered = await deliveries.AsNoTracking()
-                .Where(d => d.GuildId == config.GuildId && d.Provider == game.Provider && d.GameKey == game.Key && d.Kind == kind)
+                .Where(d => d.GuildId == guildId && d.Provider == game.Provider && d.GameKey == game.Key && d.Kind == kind)
                 .Select(d => d.ExternalId).ToListAsync(ct);
             // Tracked rows (this round's new and changed posts) win over their stored versions.
             var tracked = itemSet.Local.Where(a => a.Provider == game.Provider && a.GameKey == game.Key).ToList();
@@ -456,7 +506,7 @@ public sealed class UpdatesPlanner(
                     message, expiresAt, dryRun), ct);
                 deliveries.Add(new UpdatesDeliveryEntity
                 {
-                    GuildId = config.GuildId,
+                    GuildId = guildId,
                     Provider = game.Provider,
                     GameKey = game.Key,
                     ExternalId = item.ExternalId,
@@ -467,7 +517,7 @@ public sealed class UpdatesPlanner(
                 staged++;
                 state.LastDeliveryStagedAt = now;
                 logger.LogInformation("{Game} update card staged guild={Guild} post={Post} dryRun={DryRun} outcome={Outcome}",
-                    game.Key, config.GuildId, item.ExternalId, dryRun, result);
+                    game.Key, guildId, item.ExternalId, dryRun, result);
             }
 
             if (changed.Count == 0)
@@ -475,7 +525,7 @@ public sealed class UpdatesPlanner(
             // Corrections of cards this guild already has in its CURRENT channel: the same logical key → a silent edit.
             // A card in a former channel is left as it is (the delivery check would refuse the edit anyway).
             foreach (var record in await deliveries.AsNoTracking()
-                         .Where(d => d.GuildId == config.GuildId && d.Provider == game.Provider && d.GameKey == game.Key && d.Kind == kind &&
+                         .Where(d => d.GuildId == guildId && d.Provider == game.Provider && d.GameKey == game.Key && d.Kind == kind &&
                                      d.ChannelId == channel.Value && changed.Contains(d.ExternalId))
                          .OrderBy(d => d.ExternalId).ToListAsync(ct))
             {
@@ -493,7 +543,7 @@ public sealed class UpdatesPlanner(
                 if (result is StageOutcome.EditScheduled or StageOutcome.UpdatedPending)
                 {
                     edits++;
-                    logger.LogInformation("{Game} update card corrected guild={Guild} post={Post} outcome={Outcome} (edit, no mention)", game.Key, config.GuildId, item.ExternalId, result);
+                    logger.LogInformation("{Game} update card corrected guild={Guild} post={Post} outcome={Outcome} (edit, no mention)", game.Key, guildId, item.ExternalId, result);
                 }
             }
         }
@@ -528,9 +578,14 @@ public sealed class UpdatesPlanner(
                 if (item?.Title is null)
                     continue;
                 var channel = new ChannelId(guildPlan.ChannelId);
-                var message = renderer.Render(game, provider, item.Url, item.Title, item.PublishedAt, language, UpdateHighlightsJson.Parse(item.Highlights));
+                var live = game.NoticeCard is null ? null : UpdateNotices.Live(UpdateNotices.Of(item), provider, now);
+                if (game.NoticeCard is not null && live is null)
+                    continue;
+                var message = live is null
+                    ? renderer.Render(game, provider, item.Url, item.Title, item.PublishedAt, language, UpdateHighlightsJson.Parse(item.Highlights))
+                    : renderer.RenderNotice(game, provider, item.Url, item.PublishedAt, language, live);
                 var result = await outbox.StageAsync(new NotificationRequest(guild, UpdatesModule.ModuleIdTyped, SourceKey(game, item.ExternalId), channel, kind,
-                    message, expiresAt, dryRun), ct);
+                    message, live is null ? expiresAt : UpdateNotices.ExpiresAt(live, expiresAt), dryRun), ct);
                 db.Set<UpdatesDeliveryEntity>().Add(new UpdatesDeliveryEntity
                 {
                     GuildId = guildPlan.GuildId,
