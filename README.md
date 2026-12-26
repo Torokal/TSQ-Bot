@@ -134,7 +134,9 @@ global commands yet. See [docs/STATUS.md](docs/STATUS.md).
   through Blizzard's own posts on the official forum (Development Notes, Client Updates, patch notes and hotfixes only —
   with version/build and a short excerpt of the changes; no other WoW version, no known issues, maintenance or marketing).
   A conservative, deterministic classifier per game decides what is an update; baseline on first activation, corrections
-  edit the same card. See [docs/updates/TSQ_UPDATES.md](docs/updates/TSQ_UPDATES.md).
+  edit the same card. See [docs/updates/TSQ_UPDATES.md](docs/updates/TSQ_UPDATES.md). The same module can announce limit
+  resets of OpenAI Codex, Anthropic Claude and Google Antigravity in a channel of their own
+  ([docs/updates/AI_RESETS.md](docs/updates/AI_RESETS.md)).
 - **Compact match cards**: planned-start reminder, match started (only when the provider reports it), result
   (optional spoiler mode), postponed, cancelled, forfeit. Each is sent once; later corrections edit the same message
   without pinging again — a changed start time updates the existing reminder instead of posting a new card.

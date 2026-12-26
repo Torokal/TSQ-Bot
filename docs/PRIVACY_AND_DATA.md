@@ -148,8 +148,10 @@ TSQ Bot Updates kişisel veri tutmaz: `updates_guild_config` (sunucu, kanal, dur
 — kullanıcı ID'si yok), `updates_subscription` (sunucu + oyun, açık/kapalı), `updates_item` (sağlayıcının duyuru kimliği,
 bağlantı, başlık ve varsa sınırlı kart alıntısı — ikisi de 90 gün sonra silinir —, yayın zamanı, sınıflandırma kararı;
 duyurunun tam metni, yazar, etiket veya ham cevap yok), `updates_delivery` (sunucu + duyuru + kanal, 365 gün) ve `updates_source_state` (kaynak yoklama durumu). Sunucudan
-ayrılma sonrası saklama süresi dolunca sunucuya ait üç tablo satırı (kanal, oyun, teslim) silinir. Ayrıntı:
-[updates/TSQ_UPDATES.md](updates/TSQ_UPDATES.md).
+ayrılma sonrası saklama süresi dolunca sunucuya ait üç tablo satırı (kanal, oyun, teslim) silinir. Limit reseti
+duyurularında yalnızca normalize edilmiş bilgi (tür, aşama, plan ve model adları, zamanlar, gönderi kimliği) ve özgün
+duyurunun bağlantısı tutulur; bağlantı, duyuruyu yapan herkese açık hesabın adını içerir. Kullanıcı hesabı, kota veya oturum
+bilgisi okunmaz. Ayrıntı: [updates/TSQ_UPDATES.md](updates/TSQ_UPDATES.md), [updates/AI_RESETS.md](updates/AI_RESETS.md).
 
 Discord ID'leri kayıpsız (64-bit) saklanır.
 

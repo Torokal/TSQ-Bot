@@ -16,6 +16,9 @@ Varsayılan **kapalıdır**: `Updates:Mode=Off` (kaynak isteği yok), her sunucu
 | Path of Exile 2 | `poe2` | All Patch Notes RSS (`allpatchnotes`) | `path-of-exile-2` | `PathOfExile2UpdateClassifier` |
 | World of Warcraft: Forever | `wow-forever` | Blizzard forumu (`blizzard`) | forum kategorileri `347,352` (ayar) | `WowForeverUpdateClassifier` |
 
+Aynı modül, aynı kurallarla üç yapay zekâ ürününün **limit resetlerini** de izler (`codex-limits`, `claude-limits`,
+`antigravity`; sağlayıcı `ai-resets`). Bunlar yalnız kendi kanalına gider: [AI_RESETS.md](AI_RESETS.md).
+
 Yalnızca gerçekten uygulanan oyunlar listelenir; arayüzde yer tutucu oyun yoktur. Her oyun sunucuda ayrı açılır.
 
 ## Genel mimari

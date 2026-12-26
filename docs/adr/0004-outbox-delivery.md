@@ -24,3 +24,5 @@
 - Planlayıcı/dispatcher çakışması: satır başına iyimser eşzamanlılık belirteci (`Version`); dispatcher çakışmada yeniden
   yükleyip uygular, planlayıcı değişikliklerini bırakıp planı (deterministik) en fazla 3 kez yeniden hesaplar.
 - Gönderimden hemen önce: modül kapısı + modül politikası (pause, kanal değişti, bildirim türü kapalı, kanal sorunu).
+  Politika içeriği o ana göre yeniden verebilir (`Replace`, 2026-12-26): önce satıra yazılır, sonra gönderilir; o sırada
+  hazırlanan bir düzeltme satır sürümüyle öne geçer.

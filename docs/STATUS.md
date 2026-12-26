@@ -821,6 +821,25 @@ Discord command sync (command shapes unchanged) are needed for it.
   Additive migration `UpdatesGameChannel` (three nullable columns on `updates_subscription`). The slash command
   manifest is unchanged (operations are suggested, not registered).
 
+## TSQ Bot Updates — AI limit resets: Codex, Claude, Antigravity (2026-12-26)
+
+- **IMPLEMENTED / TESTED_OFFLINE (not committed, not deployed):** three entries of the Updates module (`codex-limits`,
+  `claude-limits`, `antigravity`) through the existing poller, planner, outbox and delivery policy; one provider
+  (`ai-resets`) reads two independent compilers, reset-tracker.com and claude-resets.com. Two GETs per five-minute round for
+  all products and guilds together (three with announcements). Identity is the original post id; rows of the two sources are
+  joined only by a proven relation. The card says no more than was announced (announced / rolling out / most accounts /
+  done / banked reset) and is edited silently as it progresses. Planned resets and temporary increases are options, off by
+  default (`Updates:AiResets`).
+- Always posted to a channel of their own: cannot be turned on without one, never fall back to the common Updates channel.
+- Shared changes: a delivery policy may render the message again at send time (`DeliveryDecision.Replace`); `ProviderHttp`
+  supports conditional requests and reports the declared cache lifetime. Additive migration `UpdatesNotices` (two columns,
+  no data conversion). `islem:doctor` answers in several messages when one is too short, checks the chosen channel of a
+  product that is still off, and `/bot status` joins the lines of one component instead of cutting others off. Slash command
+  manifest unchanged; the four games are unchanged.
+- **Real sources (local network, 2026-12-26, read-only):** HTTP 200 for all three, both sources usable.
+- **NOT_VERIFIED:** Railway-network access, a live Discord card, the X profiles of four staff accounts (HTTP 402, not
+  bypassed). Details, evidence and setup steps: [updates/AI_RESETS.md](updates/AI_RESETS.md).
+
 ## TSQ Bot Updates — recovery may post a named post from before the game was turned on (2026-12-14)
 
 - `Updates:Recovery:AllowBeforeWindow` (default false, needs `Items`): the named posts may have been published before the
