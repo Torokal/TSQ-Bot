@@ -61,12 +61,27 @@ public sealed record ScheduledEvent(string Post, string Account, DateTimeOffset 
     public string? Url { get; init; }
 }
 
+/// <summary>One reset row as the third source lists it: by default one it measured itself.</summary>
+public sealed record MonitorEvent(DateTimeOffset? ObservedAt, string? Post = null, string Account = "thsottiaux")
+{
+    public string? Observation { get; init; } = "reset_observed";
+    public string State { get; init; } = "announced";
+    public string Type { get; init; } = "reset";
+    public string? Scope { get; init; } = "global";
+    public bool Confirmed { get; init; } = true;
+    public bool Preview { get; init; }
+    public bool BankedGrant { get; init; }
+
+    /// <summary>Overrides the link of the row (broken or foreign links).</summary>
+    public string? Url { get; init; }
+}
+
 /// <summary>One request the provider made.</summary>
 public sealed record ResetRequest(Uri Address, DateTimeOffset At, string? IfNoneMatch, string UserAgent, bool HasCredentials);
 
 /// <summary>
-/// Both scripted sources: answers in their observed layout with their cache headers (the first with an entity tag and 304, the
-/// second <c>no-store</c>), every request recorded, any answer replaceable. Registered as the primary handler of the AI reset
+/// The scripted sources: answers in their observed layout with their cache headers (the first with an entity tag and 304, the
+/// second <c>no-store</c>, the third for a minute), every request recorded, any answer replaceable. Registered as the primary handler of the AI reset
 /// client, so the production code runs unchanged.
 /// </summary>
 public sealed class AiResetServer : HttpMessageHandler
@@ -75,10 +90,14 @@ public sealed class AiResetServer : HttpMessageHandler
 
     public List<TrackerEvent> Tracker { get; } = [];
     public List<CatalogEvent> Catalog { get; } = [];
+    public List<MonitorEvent> Monitor { get; } = [];
     public Dictionary<string, ScheduledEvent?> Schedule { get; } = new() { ["codex"] = null, ["claude"] = null, ["antigravity"] = null, ["grok"] = null };
 
     /// <summary>The first source's own last sync; null: just now.</summary>
     public DateTimeOffset? CheckedAt { get; set; }
+
+    /// <summary>When the third source last refreshed its list; null: just now.</summary>
+    public DateTimeOffset? MonitorUpdatedAt { get; set; }
 
     /// <summary>Branches the second source calls not fresh / does not list at all.</summary>
     public HashSet<string> Stale { get; } = [];
@@ -89,6 +108,7 @@ public sealed class AiResetServer : HttpMessageHandler
     public Func<HttpResponseMessage>? TrackerAnswer { get; set; }
     public Func<HttpResponseMessage>? CatalogAnswer { get; set; }
     public Func<HttpResponseMessage>? StatusAnswer { get; set; }
+    public Func<HttpResponseMessage>? MonitorAnswer { get; set; }
 
     /// <summary>The first source sends no entity tag.</summary>
     public bool WithoutETag { get; set; }
@@ -105,7 +125,7 @@ public sealed class AiResetServer : HttpMessageHandler
 
     public static string PostUrl(string account, string id) => "https://x.com/" + account + "/status/" + id;
 
-    /// <summary>One old completed event per product in both sources, so every product has rows from the start.</summary>
+    /// <summary>One old completed event per product in every source that covers it, so every product has rows from the start.</summary>
     public void Seed(DateTimeOffset now)
     {
         foreach (var product in ResetProducts.All)
@@ -114,6 +134,8 @@ public sealed class AiResetServer : HttpMessageHandler
             var account = product.Accounts[0];
             Tracker.Add(new TrackerEvent(product.Id, post, account) { CompletedAt = now.AddDays(-10) });
             Catalog.Add(new CatalogEvent(product.CatalogId, post, account, "We have reset the limits. (synthetic, antigravity)"));
+            if (product.Monitored)
+                Monitor.Add(new MonitorEvent(now.AddDays(-10), post, account));
         }
     }
 
@@ -207,6 +229,36 @@ public sealed class AiResetServer : HttpMessageHandler
         }.ToJsonString();
     }
 
+    /// <summary>The documented fields and those a measurement was observed to have, next to some that must not matter.</summary>
+    public string MonitorJson()
+    {
+        var events = new JsonArray();
+        foreach (var e in Order(Monitor.OrderByDescending(e => e.ObservedAt)))
+        {
+            events.Add(new JsonObject
+            {
+                ["id"] = e.Post ?? "synthetic-row",
+                ["author"] = e.Account,
+                ["text"] = "Synthetic text that must never reach a card.",
+                ["url"] = e.Url ?? (e.Post is { } post ? PostUrl(e.Account, post) : null),
+                ["type"] = e.Type,
+                ["group"] = e.Type,
+                ["scope"] = e.Scope,
+                ["confirmed"] = e.Confirmed,
+                ["preview"] = e.Preview,
+                ["banked_grant"] = e.BankedGrant,
+                ["announcement_state"] = e.State,
+                ["observation_result"] = e.Observation,
+                ["source"] = e.Observation is null ? "live" : "operator-observed",
+                ["announced_at"] = Iso(e.ObservedAt ?? Now()),
+                ["observed_at"] = e.ObservedAt is { } at ? Iso(at) : null,
+                ["reset_verification_status"] = "pending",
+            });
+        }
+
+        return new JsonObject { ["updated_at"] = Iso(MonitorUpdatedAt ?? Now()), ["events"] = events }.ToJsonString();
+    }
+
     public string StatusJson()
     {
         var products = new JsonObject();
@@ -239,6 +291,13 @@ public sealed class AiResetServer : HttpMessageHandler
             return Task.FromResult(TrackerAnswer?.Invoke() ?? Cacheable(TrackerJson(), known));
         if (request.RequestUri == AiResetSources.TrackerStatus)
             return Task.FromResult(StatusAnswer?.Invoke() ?? Cacheable(StatusJson(), known));
+        if (request.RequestUri == AiResetSources.MonitorTimeline)
+        {
+            var monitor = MonitorAnswer?.Invoke() ?? Json(MonitorJson());
+            monitor.Headers.CacheControl ??= new CacheControlHeaderValue { Public = true, MaxAge = TimeSpan.FromMinutes(1) };
+            return Task.FromResult(monitor);
+        }
+
         if (request.RequestUri != AiResetSources.CatalogResets)
             throw new InvalidOperationException("an address outside the fixed ones was requested: " + request.RequestUri);
         if (CatalogAnswer?.Invoke() is { } replaced)

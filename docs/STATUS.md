@@ -821,9 +821,23 @@ Discord command sync (command shapes unchanged) are needed for it.
   Additive migration `UpdatesGameChannel` (three nullable columns on `updates_subscription`). The slash command
   manifest is unchanged (operations are suggested, not registered).
 
+## TSQ Bot Updates — measured Codex resets; database write stalls (2026-12-27)
+
+- **IMPLEMENTED / TESTED_OFFLINE:** Codex resets that codex-reset.com measured on its own accounts are announced at once
+  ("Reset tespit edildi", measured time, linked credit) instead of only when an announcement lists them. A measurement is matched to
+  announcements by time (12 h; real resets are at least 23.8 h apart, their announcements within 51 minutes): one reset
+  stays one card, which the announcement edits (also checked on 600 made-up weeks with late rows, gaps and moved posts). The source is only asked while Codex is followed; without it, or without
+  the two others, the rest goes on. Details: [updates/AI_RESETS.md](updates/AI_RESETS.md).
+- **Database:** after a stall in which other writers got "database is locked", every write over two seconds is logged with
+  its tables and where the time went (waiting, holding, commit; no values), also a transaction that is given up; the minutely LFG expiry only reads when nothing
+  is due; TSQ Live applies what the platforms answered before it stores their health, in one commit instead of two, and a
+  health row that cannot be stored no longer costs the round.
+- No migration, no new option, slash command manifest unchanged. **Real source (local network, read-only):** 11 measured
+  resets read, the one of 2026-12-26 22:33 UTC is the only new event.
+
 ## TSQ Bot Updates — AI limit resets: Codex, Claude, Antigravity (2026-12-26)
 
-- **IMPLEMENTED / TESTED_OFFLINE (not committed, not deployed):** three entries of the Updates module (`codex-limits`,
+- **IMPLEMENTED / TESTED_OFFLINE, live since 2026-12-26:** three entries of the Updates module (`codex-limits`,
   `claude-limits`, `antigravity`) through the existing poller, planner, outbox and delivery policy; one provider
   (`ai-resets`) reads two independent compilers, reset-tracker.com and claude-resets.com. Two GETs per five-minute round for
   all products and guilds together (three with announcements). Identity is the original post id; rows of the two sources are
@@ -837,7 +851,7 @@ Discord command sync (command shapes unchanged) are needed for it.
   product that is still off, and `/bot status` joins the lines of one component instead of cutting others off. Slash command
   manifest unchanged; the four games are unchanged.
 - **Real sources (local network, 2026-12-26, read-only):** HTTP 200 for all three, both sources usable.
-- **NOT_VERIFIED:** Railway-network access, a live Discord card, the X profiles of four staff accounts (HTTP 402, not
+- **NOT_VERIFIED:** the X profiles of four staff accounts (HTTP 402, not
   bypassed). Details, evidence and setup steps: [updates/AI_RESETS.md](updates/AI_RESETS.md).
 
 ## TSQ Bot Updates — recovery may post a named post from before the game was turned on (2026-12-14)

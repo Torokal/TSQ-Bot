@@ -53,7 +53,14 @@ public sealed class UpdateNoticeCard(ILocalizer localizer)
 
         var read = T(provider.ReadLinkKey);
         Line("");
-        Line(url is null ? read : "[" + read + "](" + url + ")");
+        foreach (var via in notice.Via)
+        {
+            if (provider.CreditLink(via) is { } home)
+                Line(T("updates.notice.credit", "[" + via + "](" + home + ")"));
+        }
+
+        if (url is null || !notice.Via.Any(via => provider.CreditLink(via) == url)) // without an announcement the credit is the only link
+            Line(url is null ? read : "[" + read + "](" + url + ")");
         return new MessageEmbed(Title(game, style, notice, T), text.ToString(), url, [], T("updates.notice.footer", notice.Via.Count > 0 ? string.Join(", ", notice.Via) : provider.DisplayName), publishedAt, style.Color);
 
         void Block(NoticeOfferKind kind, List<NoticeOffer> offers)
@@ -65,7 +72,10 @@ public sealed class UpdateNoticeCard(ILocalizer localizer)
                 NoticeOfferKind.Grant => "updates.notice.grant",
                 _ => "updates.notice.boost",
             }) + "**");
-            Line(Progress(first, language));
+            var measured = kind == NoticeOfferKind.Reset ? notice.MeasuredAt : null;
+            Line(measured is null ? Progress(first, language) : T("updates.notice.stage.reset_measured"));
+            if (measured is { } measuredAt)
+                Line(T("updates.notice.measured_at", Time(measuredAt, language)));
             if (first is { Kind: NoticeOfferKind.Reset, Stage: NoticeStage.Completed, At: { } completed })
                 Line(T("updates.notice.completed_at", Time(completed, language)));
             if (first.OtherModels)
@@ -110,6 +120,8 @@ public sealed class UpdateNoticeCard(ILocalizer localizer)
         var lead = notice.Offers.OrderBy(o => o.Kind).First();
         if (lead.Stage == NoticeStage.Planned)
             return T("updates.notice.title.planned", name);
+        if (notice.MeasuredAt is not null && lead.Kind == NoticeOfferKind.Reset)
+            return T("updates.notice.title.measured", style.Mark, name);
         // Models that cannot all be named are not named in the title either; the card says where they are listed.
         var models = lead.Models.Count == 0 || lead.OtherModels ? null : Models(lead, text);
         if (lead.Kind == NoticeOfferKind.Boost)

@@ -4,7 +4,8 @@ OpenAI Codex, Anthropic Claude ve Google Antigravity için duyurulan **ek limit 
 kullanılan ücretsiz reset hakkı) mevcut Updates modülünün içinden, her olay için **bir kart** olarak bildirir. Ayrı modül,
 poller, webhook, outbox veya servis yoktur; ortak işleyiş için bkz. [TSQ_UPDATES.md](TSQ_UPDATES.md).
 
-Kişisel kota izlenmez. Kart, okuyanın hesabının yenilendiğini söylemez; yalnızca **duyurulanı** söyler.
+Kişisel kota izlenmez. Kart, okuyanın hesabının yenilendiğini söylemez; yalnızca **duyurulanı** (Codex'te, duyuru henüz
+yoksa bağımsız bir izleyicinin **ölçtüğünü**) söyler.
 
 | Ürün | Anahtar | Kaynaktaki dal (A / B) | Kabul edilen hesaplar |
 |---|---|---|---|
@@ -17,7 +18,8 @@ güncelleme kanalına alınamaz, kanalı kaybolursa hiçbir şey gönderilmez.
 
 ## Kaynaklar
 
-İkisi de bağımsız derleyicidir; OpenAI, Anthropic veya Google ile bağlantılı değildir. TSQ olayın **özgün duyuru
+Üçü de bağımsızdır; OpenAI, Anthropic veya Google ile bağlantılı değildir. A ve B duyuruları derler, üç ürün için de okunur.
+C kendi hesaplarında Codex limitlerinin yenilendiği anı **ölçer** ve yalnızca Codex için okunur. TSQ olayın **özgün duyuru
 bağlantısını** gösterir, verinin kaynağını kartın altında adıyla yazar.
 
 | | A — reset-tracker.com | B — claude-resets.com |
@@ -27,6 +29,17 @@ bağlantısını** gösterir, verinin kaynağını kartın altında adıyla yaza
 | Önbellek | `ETag`, `max-age=300` → koşullu istek (304); bildirdiği süre dolmadan yeniden sorulmaz (en çok 30 dakika) | `no-store` → yalnızca aynı turda kullanılır |
 | Tazelik | `checkedAt` 60 dakikadan eskiyse o turda **kullanılmaz** | dalın kendi tazelik alanı `fresh` değilse **kullanılmaz** |
 | Lisans | ayrı bir lisans metni yayımlanmıyor; `summary` metni kopyalanmaz | CC BY 4.0, kaynak belirtilir (`/bot about` ve kart altı) |
+
+**C — codex-reset.com** (yalnız Codex)
+
+| | |
+|---|---|
+| Adres (sabit) | `/api/timeline?group=reset` |
+| Kullanılan satır | `type`/`group` = `reset`, `announcement_state` = `announced`, `confirmed` = `true`, `observation_result` = `reset_observed`, `scope` = `global` veya yok; `preview` ve `banked_grant` değil. Okuduğu gönderiler, sözler ve banka reseti satırları **kullanılmaz** |
+| Alınan bilgi | ölçüm zamanı (`observed_at`) ve ölçümü bağladığı duyurunun adresi. Metin okunmaz |
+| Tazelik | `updated_at` 60 dakikadan eskiyse o turda **kullanılmaz**. Hiç ölçüm satırı yoksa da kullanılamaz sayılır: site satırları artık başka türlü işaretliyor demektir (`observation_result` ve `observed_at` belgelenmemiş alanlardır) |
+| Önbellek | `max-age=60`; en sık 5 dakikada bir sorulur (sitenin sınırı dakikada bir) |
+| Lisans | CC BY 4.0. Verisini gösteren her kartta "Veri: [codex-reset.com](https://codex-reset.com/)" satırı bulunur; ayrıca `/bot about` |
 
 Anahtar, oturum, çerez, yönlendirme takibi yok. Verideki bağlantılar hiçbir zaman istek adresi olmaz. X API'si, tarayıcı
 otomasyonu veya dil modeli kullanılmaz; ham metin saklanmaz ve loglanmaz.
@@ -51,6 +64,7 @@ otomasyonu veya dil modeli kullanılmaz; ham metin saklanmaz ve loglanmaz.
 | dağıtım başladı | "Limitler/Kota yenileniyor" — kademeli |
 | çoğu hesaba ulaştı | aynı başlık; tüm hesapları kapsadığının söylenmediği yazılır |
 | tamamlandı | "Limitler/Kota yenilendi" |
+| ölçüldü (yalnız Codex) | "Reset tespit edildi" — izlenen hesaplarda yenilendiği, ölçüm zamanı ve resmi "tamamlandı" duyurusunun henüz görülmediği yazılır; tüm hesapları kapsadığı söylenmez. Duyuru gelince aynı kart onun aşamasını gösterir |
 | ücretsiz hak | "Ücretsiz reset hakkı" — kendiliğinden uygulanmaz; son kullanım, planlar ve koşullar varsa yazılır |
 
 Aşama ilerledikçe **aynı mesaj sessizce düzenlenir**; yeni kart ve etiketleme olmaz. Bilinmeyen kapsam veya son tarih
@@ -94,6 +108,20 @@ yeni bir gönderi verince ayrı olay olur. İptal, aynı gönderinin metninden v
 gönderiden okunur ve gönderilmiş kartı düzeltir; gerçekleştiği görülmüş bir reseti geri almaz. İptal edilmiş bir planın
 satırı "duyuruldu" kartı üretmez; reset yine de olursa kendi kartını alır.
 
+**Ölçülen reset** (`ResetSightings`): C bir ölçümü onu vaat eden gönderinin altına yazar ve bir gönderi birden çok reset vaat
+edebilir; bu yüzden ölçüm gönderiyle değil **zamanla** eşleştirilir. Kayıtta (Ekim–Aralık 2026) ölçülen her reset en geç 51
+dakika içinde duyurulmuş, iki reset arasında en az 23,8 saat geçmiştir; eşleştirme aralığı ikisinin arasında, **12 saattir**.
+
+- "Yapıldı" diye duyurulmuş bir resetin ölçümü yeni bir şey üretmez, yalnızca olayla birlikte saklanır; yalnızca
+  duyurulmuş olanı kanıtlar; açık bir planı hedefine yakınsa gerçekleştirir. Hiçbiri değilse `seen:<Unix saniyesi>`
+  kimliğiyle kendi olayıdır. Bir olayın en çok bir ölçümü olur: sonraki ölçüm, aynı gönderiye yazılsa da sonraki resettir.
+- Yapıldığını söylemeyen duyuru ölçümden en çok 18 saat önce (ölçüm o gönderiye yazılmışsa 48 saat önce) veya en geç 2
+  saat sonra yapılmış olmalıdır. İptal veya ertelemeden sonra ölçülen reset gerçekleşmiştir; aynı kart düzeltilir.
+- A ve B aynı ölçüme denk gelen iki ilişkisiz gönderi veriyorsa ölçüm ikisini bağlar; ikincisi bekletilmez.
+- Sonradan gelen duyuru ölçülen olayın kartını **düzenler**, ikinci kart çıkmaz. Birden çok ölçüm bekliyorsa her duyuru
+  kendisine en yakın olanı bulur. Ölçümün kartı yoksa (ör. ürün sonradan açıldı) duyuru kendi olayı olarak haberdir.
+- 48 saatten eski ölçümlere bakılmaz.
+
 İlk geçerli okumada bütün geçmiş baseline'dır. Ürün açılmadan önce duyurulan bir olay sonradan da gönderilmez. İlk
 görüldüğünde 24 saatten eski olan duyuru da geçmiştir; bot izlerken gerçekleştiği sonradan kanıtlanırsa haber sayılır.
 
@@ -110,15 +138,17 @@ açılmadan önce duyurulmuş planlar ve artışlar geçmiştir. Seçenekler bü
 
 ## İstek maliyeti
 
-Tur bütün ürünler ve sunucular için ortaktır: turda **2** GET, ön duyuru açıksa **3**. Beş dakikada bir → saatte 24 (36),
-günde 576 (864) istek; A'ya gidenlerin değişmeyeni 304'tür. Ürün veya sunucu sayısı isteği artırmaz. Yeniden başlatma tek
+Tur bütün ürünler ve sunucular için ortaktır: turda **2** GET, Codex izleniyorsa **3**, ön duyuru da açıksa **4**. Beş
+dakikada bir → saatte en çok 36 (48), günde 864 (1152) istek; A'ya gidenlerin değişmeyeni 304'tür. Ürün veya sunucu sayısı isteği artırmaz. Yeniden başlatma tek
 bir ek tam tur üretebilir. Hatalı adres 5 → 10 → 20 → 40 → 60 dakika aralıkla, `Retry-After` daha uzunsa ona uyularak
 tekrar denenir; bekleme süresi saklandığı için yeniden başlatma onu kısaltmaz. Aynı sunucunun iki adresi birlikte bekler.
 
 ## Hata davranışı
 
 - Bir kaynak bozuksa öteki yeterlidir; durum "kısmi" görünür, bozuk kaynağın adı ve nedeni `doctor`'da yazılır.
-- İki kaynak da konuşamıyorsa tur **başarısızdır**; "yeni bir şey yok" sayılmaz, hiçbir olay silinmez.
+- A ve B konuşamıyorsa tur **başarısızdır**; "yeni bir şey yok" sayılmaz, hiçbir olay silinmez. Codex'te C çalışıyorsa tur
+  onunla sürer (ilk okuma hariç: neyin geçmiş olduğuna ölçümler tek başına karar veremez).
+- C bozuksa yalnızca ölçüm eksik kalır; A ve B her zamanki gibi çalışır.
 - A yokken yalnızca B'de bulunan ve ertesi güne ait bir reseti anlatan satır, A dönene kadar bekler.
 - Bozuk bir satır (geçersiz metin dahil) yalnızca kendisini düşürür. Ürün başına kaynak başına en yeni 60 satır okunur, 40'ı
   kullanılır; yanıtın uzunluğu turu uzatmaz.
@@ -133,7 +163,7 @@ tekrar denenir; bekleme süresi saklandığı için yeniden başlatma onu kısal
 - Plan kartının ulaşıp ulaşmadığı hiç öğrenilemediyse gerçekleşme tek bir yeni kartla bildirilir; belirsiz kalan kart zaten
   gerçekleşmeyi gösteriyorsa ikincisi gönderilmez.
 
-## Kurulum (sahibinin onayıyla; bu sürümde uygulanmadı)
+## Kurulum (sahibinin onayıyla; üç ürün 2026-12-26'dan beri açık)
 
 Hedef kanal kimliği **kodda, ayarlarda ve migration'da yoktur**; kullanıcı komutla seçer.
 
@@ -170,12 +200,20 @@ tutulur. Mevcut oyunların satırları değişmez.
 | `claude-limits` | 17 / 17 | 17 | 1 `possible_duplicate` | 2026-12-21 19:45, ücretsiz hak, 25 Aralık 10:59 TSİ'ye kadar |
 | `antigravity` | 7 / 19 (1 atlandı) | 14 | 1 `planned_not_applied`, 4 `other_product` | 2026-12-24 22:51, Gemini, dağıtım |
 
+Üçüncü kaynakla (2026-12-27 00:04 UTC, aynı yöntem): `codex-limits` için C kullanılabilir, 11 ölçüm, 0 atlanan. 2026-12-26
+22:33 UTC'de ölçülen ve A ile B'de henüz bulunmayan reset tek yeni olay (`reset_measured`); 2026-12-25 22:49 ölçümü duyurulmuş
+olaya bağlandı ve ayrı bir olay üretmedi.
+
 ## Sınırlar
 
+- Bir ölçümden sonraki 12 saat içinde gerçekten **ikinci** bir reset olursa ayrı kart almaz (kayıtta en kısa ara 23,8 saat).
+  Duyurusu ölçümden 12 saatten (aynı gönderiyle ilişkiliyse 18 saatten) sonra gelen veya ölçümden 18 saatten uzun süre önce
+  ilişkisiz bir gönderiyle duyurulan reset ikinci kart alır.
+- Ölçüm, C'nin izlediği birkaç hesapta yapılır; aşamalı dağıtımda okuyanın hesabı henüz yenilenmemiş olabilir.
 - Kapsam derleyicilerin gördüğü kadardır; A eksik olabileceğini kendisi belirtir. Kaynakta olmayan reset bildirilmez.
 - Gecikme: derleyicinin kendi gecikmesi + en fazla bir yoklama aralığı.
 - Belirsiz olan bekletilir; bu yüzden gerçek bir reset hiç bildirilmeyebilir. Yanlış kart, kaçan karttan kötü sayılır.
-- İki kaynak aynı olayı ilişkisiz iki gönderiyle veriyorsa ikincisi `possible_duplicate` olarak bekler.
+- İki kaynak aynı olayı ilişkisiz iki gönderiyle veriyorsa ve reset ölçülmemişse ikincisi `possible_duplicate` olarak bekler.
 - `Announcements` kapalıyken takvim okunmaz. A ileri tarihli bir reseti gerçekleşmeden listeler ve B onu henüz
   anlatmıyorsa kart "Reset duyuruldu" der; gerçekleşme ayrı bir gönderiyle ve A ilişkiyi yazmadan önce gelirse kendi kartını
   alır.
@@ -186,4 +224,4 @@ tutulur. Mevcut oyunların satırları değişmez.
   `Announcements` açıkken A ileri tarihli reseti listeler ama takvimi o turda okunamaz. Bunları kapatmayı denedik: birincisi
   gerçek bir ilk reseti bildirilmeden bırakabiliyor, ikincisi seçenek sonradan açıldığında yeni çift kartlar üretiyordu.
 - Çalışan hesaplarından dördünün dayanağı dolaylıdır (yukarıda).
-- Railway ağından erişim ve gerçek Discord teslimi: **NOT_VERIFIED**. Durum: `IMPLEMENTED` + `TESTED_OFFLINE`.
+- Railway ağından erişim ve gerçek Discord teslimi A ve B için 2026-12-26'da görüldü; C için **NOT_VERIFIED**.

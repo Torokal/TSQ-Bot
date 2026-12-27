@@ -28,9 +28,10 @@ public sealed class AiResetOptions
 
 /// <summary>
 /// Limit resets of AI services, read from two independent compilers of the services' own public announcements
-/// (<see cref="AiResetSources"/>). One provider serves every product (<see cref="GameUpdateDefinition.ProviderGameId"/> is the
-/// product), and the answers are shared: a round of all products is one GET per address — two, or three with
-/// <see cref="AiResetOptions.Announcements"/> — whatever the number of products and guilds.
+/// (<see cref="AiResetSources"/>), and for one product also from a monitor that measures its resets. One provider serves every
+/// product (<see cref="GameUpdateDefinition.ProviderGameId"/> is the product), and the answers are shared: a round of all
+/// products is one GET per address — three, or four with <see cref="AiResetOptions.Announcements"/> — whatever the number of
+/// products and guilds.
 /// <list type="bullet">
 /// <item>One healthy source is enough. A source that fails, says its data is old or lacks the product contributes nothing and
 /// is reported as such; what it said earlier stays with the stored events. Only when no source can speak for a product does the
@@ -41,7 +42,8 @@ public sealed class AiResetOptions
 /// than a round is not asked for again before; one marked <c>no-store</c> is used for the products of the same round and then
 /// dropped.</item>
 /// </list>
-/// What belongs together and what may be announced is decided by <see cref="ResetAssembler"/> and <see cref="ResetNotices"/>.
+/// What belongs together and what may be announced is decided by <see cref="ResetAssembler"/>, <see cref="ResetSightings"/> and
+/// <see cref="ResetNotices"/>.
 /// </summary>
 public sealed class AiResetUpdateProvider(ProviderHttp http, IOptions<AiResetOptions> options, TimeProvider clock, ILogger<AiResetUpdateProvider> logger) : IGameUpdateProvider, IDisposable
 {
@@ -71,6 +73,7 @@ public sealed class AiResetUpdateProvider(ProviderHttp http, IOptions<AiResetOpt
     private readonly Endpoint<AiResetTrackerAnswer> _tracker = new("a", AiResetSources.TrackerName, AiResetSources.TrackerResets, AiResetParser.Tracker);
     private readonly Endpoint<AiResetCatalogAnswer> _catalog = new("b", AiResetSources.CatalogName, AiResetSources.CatalogResets, AiResetParser.Catalog);
     private readonly Endpoint<AiResetStatusAnswer> _status = new("s", AiResetSources.TrackerName + " (status)", AiResetSources.TrackerStatus, AiResetParser.Status);
+    private readonly Endpoint<AiResetMonitorAnswer> _monitor = new("m", AiResetSources.MonitorName, AiResetSources.MonitorTimeline, AiResetParser.Monitor);
     private DateTimeOffset? _roundAt;
     private bool _restored;
 
@@ -92,7 +95,10 @@ public sealed class AiResetUpdateProvider(ProviderHttp http, IOptions<AiResetOpt
         _ => true,
     };
 
-    public bool IsCanonicalUrl(string url) => XPost.IsCanonical(url, ResetProducts.All.SelectMany(p => p.Accounts));
+    /// <summary>An announcement, or the monitor's own page for a reset it measured and knows no announcement of.</summary>
+    public bool IsCanonicalUrl(string url) => url == AiResetSources.MonitorHome || XPost.IsCanonical(url, ResetProducts.All.SelectMany(p => p.Accounts));
+
+    public string? CreditLink(string via) => via == AiResetSources.MonitorName ? AiResetSources.MonitorHome : null;
 
     public Task<UpdateFetchResult> FetchAsync(GameUpdateDefinition game, CancellationToken cancellationToken) => FetchAsync(game, UpdateFetchContext.None, cancellationToken);
 
@@ -115,6 +121,8 @@ public sealed class AiResetUpdateProvider(ProviderHttp http, IOptions<AiResetOpt
             await AskAsync(_catalog, round, cancellationToken);
             if (o.Announcements)
                 await AskAsync(_status, round, cancellationToken);
+            if (product.Monitored)
+                await AskAsync(_monitor, round, cancellationToken);
             return Answer(game, product, context, states.FirstOrDefault() ?? new StoredState(), round, clock.GetUtcNow(), cancellationToken);
         }
         finally
@@ -208,7 +216,11 @@ public sealed class AiResetUpdateProvider(ProviderHttp http, IOptions<AiResetOpt
         var tracker = ReadTracker(product, now, ct);
         var catalog = ReadCatalog(product, now, ct);
         var (plan, status) = o.Announcements ? ReadSchedule(product, now) : (null, null);
-        var reports = new[] { tracker.Report(before, _tracker.CacheLifetime), catalog.Report(before, _catalog.CacheLifetime), status?.Report(before, _status.CacheLifetime) }.OfType<StoredSource>().ToList();
+        var (sightings, monitor) = product.Monitored ? ReadMonitor(product, now) : ([], null);
+        var reports = new[]
+        {
+            tracker.Report(before, _tracker.CacheLifetime), catalog.Report(before, _catalog.CacheLifetime), status?.Report(before, _status.CacheLifetime), monitor?.Report(before, _monitor.CacheLifetime),
+        }.OfType<StoredSource>().ToList();
         var state = new StoredState
         {
             AnnouncementsSince = announcementsSince,
@@ -218,9 +230,10 @@ public sealed class AiResetUpdateProvider(ProviderHttp http, IOptions<AiResetOpt
         }.Write();
         var http = _tracker.HttpStatus ?? _catalog.HttpStatus;
         var detail = string.Join("; ", reports.Select(r => NameOf(r.Key) + ": " + (r.Problem ?? string.Create(CultureInfo.InvariantCulture, $"{r.Rows} rows"))));
-        if (tracker.Claims.Count == 0 && catalog.Claims.Count == 0)
+        if (tracker.Claims.Count == 0 && catalog.Claims.Count == 0 && (monitor is not { Problem: null } || context.Known.Count == 0))
         {
-            // Nobody can speak for this product now. That is a failure, not silence.
+            // Nobody can speak for this product now. That is a failure, not silence. (Measurements alone are no history: the
+            // first round, which decides what is old, waits for the announcements.)
             var failed = tracker.Problem is not null && _tracker.Problem is not null ? _tracker.Outcome : _catalog.Problem is not null ? _catalog.Outcome : UpdateFetchOutcome.UnexpectedSchema;
             var waits = new[] { _tracker.NotBefore, _catalog.NotBefore };
             var again = waits.All(w => w > now) ? waits.Min() - round : null;
@@ -228,10 +241,10 @@ public sealed class AiResetUpdateProvider(ProviderHttp http, IOptions<AiResetOpt
         }
 
         var stored = context.Known.Select(k => new StoredReset(k.ExternalId, k.FirstSeenAt, k.IsUpdate, k.HasCard, ReadMemo(k.Memo))).ToList();
-        var events = ResetAssembler.Assemble(new ResetRound(tracker.Claims, catalog.Claims, plan), stored, now);
+        var events = ResetSightings.Assemble(product, new ResetRound(tracker.Claims, catalog.Claims, plan, sightings), stored, now);
         var items = events.Select(e => Candidate(game, product, e, stored, announcementsSince, boostsSince, now)).ToList();
         var partial = reports.Any(r => r.Problem is not null);
-        return new UpdateFetchResult(UpdateFetchOutcome.Ok, http, items, tracker.Skipped + catalog.Skipped + (status?.Skipped ?? 0), null, null,
+        return new UpdateFetchResult(UpdateFetchOutcome.Ok, http, items, tracker.Skipped + catalog.Skipped + (status?.Skipped ?? 0) + (monitor?.Skipped ?? 0), null, null,
             (partial ? UpdateFetchResult.PartialDetailPrefix : "") + detail)
         { ProviderState = state, AnsweredAt = round };
     }
@@ -239,7 +252,7 @@ public sealed class AiResetUpdateProvider(ProviderHttp http, IOptions<AiResetOpt
     private static GameUpdateCandidate Candidate(GameUpdateDefinition game, ResetProduct product, ResetEvent reset, List<StoredReset> stored, DateTimeOffset? announcementsSince,
         DateTimeOffset? boostsSince, DateTimeOffset now)
     {
-        var reading = ResetNotices.Read(product, reset, AiResetSources.TrackerName, AiResetSources.CatalogName, now);
+        var reading = ResetNotices.Read(product, reset, AiResetSources.TrackerName, AiResetSources.CatalogName, now, AiResetSources.MonitorName);
         var memo = reset.Memo;
         var (account, post) = memo.HasHappened ? (memo.LinkAccount, memo.LinkPost) : memo.Plan is { } plan ? (plan.Account, plan.Post) : ("", "");
         var since = reading.Notice.IsPlan ? announcementsSince : memo.IsBoost ? boostsSince : null;
@@ -248,7 +261,10 @@ public sealed class AiResetUpdateProvider(ProviderHttp http, IOptions<AiResetOpt
             labels.Add(ResetLabels.Excluded + excluded);
         else if (reading.Hold is { } hold)
             labels.Add(ResetLabels.Hold + hold);
-        return new GameUpdateCandidate(ProviderId, game.Key, reset.Id, reading.Title, post.Length > 0 ? XPost.Url(account, post) : "", post.Length > 0 ? XPost.TimeOf(post) : null, labels, "")
+        // The post a measurement belongs to promised the reset, often a day before: the card is dated by the measurement.
+        var measured = memo.HasRows ? null : memo.Sighting?.At;
+        var url = post.Length > 0 ? XPost.Url(account, post) : measured is not null ? AiResetSources.MonitorHome : "";
+        return new GameUpdateCandidate(ProviderId, game.Key, reset.Id, reading.Title, url, measured ?? (post.Length > 0 ? XPost.TimeOf(post) : null), labels, "")
         {
             Notice = reading.Notice with { Memo = JsonSerializer.Serialize(memo, Json) },
             IsHistory = since is { } from && reading.Notice.EvidenceAt < from && stored.All(s => s.Id != reset.Id),
@@ -331,6 +347,28 @@ public sealed class AiResetUpdateProvider(ProviderHttp http, IOptions<AiResetOpt
         return (plan, new SourceReading(_status.Key, [], null, checkedAt, plan is null ? null : XPost.TimeOf(plan.Post), plan is null ? 0 : 1, issue == ResetRowIssue.None ? 0 : 1));
     }
 
+    private (IReadOnlyList<ResetSighting> Sightings, SourceReading Reading) ReadMonitor(ResetProduct product, DateTimeOffset now)
+    {
+        if (_monitor.Current is not { } answer)
+            return ([], SourceReading.Unusable(_monitor.Key, _monitor.Problem ?? "not read yet"));
+        if (answer.UpdatedAt is not { } updatedAt || now - updatedAt > TrackerFreshFor || updatedAt > now + ResetRows.ClockTolerance)
+            return ([], SourceReading.Unusable(_monitor.Key, "its last sync is not current", answer.UpdatedAt));
+        var sightings = new List<ResetSighting>();
+        var skipped = answer.Unreadable;
+        foreach (var row in answer.Rows)
+        {
+            if (ResetRows.FromMonitor(row, product, now, out var issue) is { } sighting)
+                sightings.Add(sighting);
+            else if (issue != ResetRowIssue.NotAReset)
+                skipped++;
+        }
+
+        // It has listed measurements since it exists: none at all means that they are marked in another way now.
+        return sightings.Count == 0
+            ? ([], new SourceReading(_monitor.Key, [], "no measured reset among its rows", null, null, 0, skipped))
+            : (sightings, new SourceReading(_monitor.Key, [], null, updatedAt, sightings.Max(s => s.At), sightings.Count, skipped));
+    }
+
     /// <summary>After a restart: how long each address still has to be left alone.</summary>
     private void Restore(List<StoredState> states)
     {
@@ -347,7 +385,7 @@ public sealed class AiResetUpdateProvider(ProviderHttp http, IOptions<AiResetOpt
         }
     }
 
-    private IEndpoint[] Endpoints => [_tracker, _catalog, _status];
+    private IEndpoint[] Endpoints => [_tracker, _catalog, _status, _monitor];
 
     private string NameOf(string key) => Endpoints.FirstOrDefault(e => e.Key == key)?.Name ?? key;
 
@@ -425,6 +463,9 @@ public sealed class AiResetUpdateProvider(ProviderHttp http, IOptions<AiResetOpt
     /// <summary>What one source contributes to one product in this round.</summary>
     private sealed record SourceReading(string Key, IReadOnlyList<ResetClaim> Claims, string? Problem, DateTimeOffset? GoodAt, DateTimeOffset? NewestAt, int Rows, int Skipped)
     {
+        /// <summary>Four sources with a problem each still have to fit into <see cref="UpdateFetchResult.ProviderStateMax"/>.</summary>
+        public const int MaxProblem = 60;
+
         public static SourceReading Unusable(string key, string problem, DateTimeOffset? goodAt = null) => new(key, [], problem, goodAt, null, 0, 0);
 
         public static SourceReading Of(string key, DateTimeOffset goodAt, IEnumerable<(ResetClaim? Claim, ResetRowIssue Issue)> rows, int unreadable)
@@ -445,7 +486,7 @@ public sealed class AiResetUpdateProvider(ProviderHttp http, IOptions<AiResetOpt
             return new StoredSource
             {
                 Key = Key,
-                Problem = Problem is { Length: > 100 } ? Problem[..100] : Problem,
+                Problem = Problem is { Length: > MaxProblem } ? Problem[..MaxProblem] : Problem,
                 GoodAt = Problem is null ? GoodAt : GoodAt ?? earlier?.GoodAt,
                 NewestAt = Problem is null ? NewestAt : earlier?.NewestAt,
                 Rows = Rows,

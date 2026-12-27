@@ -24,6 +24,9 @@ public sealed record CatalogRow(
     IReadOnlyList<string> Conditions,
     IReadOnlyList<CatalogDeadline> Deadlines);
 
+/// <summary>One reset row of the third source (codex-reset), as read: what it lists as measured, next to what it only read somewhere.</summary>
+public sealed record MonitorRow(string? Type, string? Group, string? Url, string? State, string? Observation, string? ObservedAt, string? Scope, bool Confirmed, bool Preview, bool BankedGrant);
+
 /// <summary>The scheduled reset the first source lists for a product. <paramref name="Text"/> is used in memory only.</summary>
 public sealed record ScheduledRow(string? Kind, string? ScheduledAt, string? Url, string? Text);
 
@@ -250,6 +253,26 @@ public static class ResetRows
             Grants = grants,
             Problem = unclear ? "unclear_deadline" : null,
         };
+    }
+
+    /// <summary>
+    /// A reset the third source saw on accounts of its own and lists as confirmed. Everything else it lists (posts it read,
+    /// promises, banked resets) is another subject here: the other two sources report announcements.
+    /// </summary>
+    public static ResetSighting? FromMonitor(MonitorRow row, ResetProduct product, DateTimeOffset now, out ResetRowIssue issue)
+    {
+        issue = ResetRowIssue.NotAReset;
+        if (row is not { Type: "reset", Group: "reset", State: "announced", Observation: "reset_observed", Confirmed: true, Preview: false, BankedGrant: false })
+            return null;
+        issue = ResetRowIssue.Malformed;
+        // A measurement that is not about everybody's limits cannot be told apart from an ordinary renewal.
+        if (row.Scope is not (null or "global") || !TryTime(row.ObservedAt, out var at) || at > now + ClockTolerance)
+            return null;
+        var (account, post) = ("", "");
+        if (row.Url is not null && !Post(row.Url, product, now, out account, out post, ref issue))
+            return null;
+        issue = ResetRowIssue.None;
+        return new ResetSighting { At = at, Post = post, Account = account };
     }
 
     public static ResetPlan? FromSchedule(ScheduledRow row, ResetProduct product, DateTimeOffset now, out ResetRowIssue issue)

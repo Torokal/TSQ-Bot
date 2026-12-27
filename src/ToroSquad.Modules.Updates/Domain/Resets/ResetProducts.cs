@@ -13,7 +13,8 @@ namespace ToroSquad.Modules.Updates.Domain.Resets;
 /// <param name="NeedsContext">
 /// The second source's branch covers more than this product: a row it has alone must name the product itself.
 /// </param>
-public sealed record ResetProduct(string Id, string CatalogId, string CatalogFreshness, IReadOnlyList<string> Accounts, bool NeedsContext = false)
+/// <param name="Monitored">A third source measures this product's resets on accounts of its own (<see cref="ResetSighting"/>).</param>
+public sealed record ResetProduct(string Id, string CatalogId, string CatalogFreshness, IReadOnlyList<string> Accounts, bool NeedsContext = false, bool Monitored = false)
 {
     /// <summary>The account in the spelling TSQ writes, or null when it is not accepted.</summary>
     public string? Accept(string account) => Accounts.FirstOrDefault(a => string.Equals(a, account, StringComparison.OrdinalIgnoreCase));
@@ -21,7 +22,7 @@ public sealed record ResetProduct(string Id, string CatalogId, string CatalogFre
 
 public static class ResetProducts
 {
-    public static ResetProduct Codex { get; } = new("codex", "codex", "codexSync", ["thsottiaux", "OpenAI", "OpenAIDevs"]);
+    public static ResetProduct Codex { get; } = new("codex", "codex", "codexSync", ["thsottiaux", "OpenAI", "OpenAIDevs"], Monitored: true);
 
     public static ResetProduct Claude { get; } = new("claude", "claude", "detector", ["ClaudeDevs", "claudeai", "lydiahallie", "bcherny"]);
 

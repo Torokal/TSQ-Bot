@@ -380,6 +380,12 @@ public interface IGameUpdateProvider
     bool IsCanonicalUrl(string url);
 
     /// <summary>
+    /// The page to link where data of that service (<see cref="UpdateNotice.Via"/>) is shown, for one that gives its data away
+    /// on this condition; null for every other.
+    /// </summary>
+    string? CreditLink(string via) => null;
+
+    /// <summary>
     /// The shortest time this source should be left alone between two rounds, when that is longer than the module's own
     /// interval (a forum is asked less often than a cached API). Null: the module's interval applies.
     /// </summary>
