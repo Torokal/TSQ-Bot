@@ -4,7 +4,8 @@ namespace ToroSquad.Modules.Updates.Domain.Resets;
 public sealed record StoredReset(string Id, DateTimeOffset FirstSeenAt, bool IsUpdate, bool HasCard, ResetMemo Memo);
 
 /// <summary>What was read this round. A source that could not be read (or is stale) has no claims: nothing is concluded from that.</summary>
-public sealed record ResetRound(IReadOnlyList<ResetClaim> Tracker, IReadOnlyList<ResetClaim> Catalog, ResetPlan? Schedule = null);
+/// <param name="Sightings">What the third source measured lately; only <see cref="ResetSightings"/> reads it.</param>
+public sealed record ResetRound(IReadOnlyList<ResetClaim> Tracker, IReadOnlyList<ResetClaim> Catalog, ResetPlan? Schedule = null, IReadOnlyList<ResetSighting>? Sightings = null);
 
 /// <summary>One event with its stable id. <paramref name="Hold"/>: why it may not be announced now (null: nothing speaks against it).</summary>
 public sealed record ResetEvent(string Id, ResetMemo Memo, string? Hold);
@@ -49,10 +50,10 @@ public static class ResetAssembler
     public static readonly TimeSpan PlanLapsesAfter = TimeSpan.FromHours(24);
 
     /// <summary>A row that rests on a post this much later than a stored event is not a new version of it.</summary>
-    private static readonly TimeSpan SameEventWithin = TimeSpan.FromHours(18);
+    internal static readonly TimeSpan SameEventWithin = TimeSpan.FromHours(18);
 
     /// <summary>The same for an event that was only announced and whose row the first source has replaced by one that lists its post.</summary>
-    private static readonly TimeSpan MovedWithin = TimeSpan.FromHours(48);
+    internal static readonly TimeSpan MovedWithin = TimeSpan.FromHours(48);
 
     private static readonly TimeSpan LateMatch = TimeSpan.FromHours(1);
 
@@ -107,13 +108,18 @@ public static class ResetAssembler
         StoredReset? Moved(Draft draft) => draft.Tracker is null || draft.IsBoost ? null : Free().FirstOrDefault(s =>
             s is { IsUpdate: true, Memo: { HasHappened: true, IsBoost: false, Tracker: { } row } } && !trackerRows.Contains(row.Row) &&
             s.Memo.Posts.Any(draft.Posts.Contains) &&
-            (XPost.TimeOf(draft.Primary) - Newest(s.Memo)).Duration() < (ProvenDone(s.Memo) ? SameEventWithin : MovedWithin));
+            (XPost.TimeOf(draft.Primary) - Newest(s.Memo)).Duration() < (HasOccurred(s.Memo) ? SameEventWithin : MovedWithin));
 
         // While the second source is away: the event it announced alone, of whose post this row of the first source is about. Its
         // row would be joined to this one (Join) if it were here.
         StoredReset? Told(Draft draft) => draft.Tracker is not { } t || draft.Catalog is not null ? null : Free().FirstOrDefault(s =>
             s is { IsUpdate: true, Memo: { Tracker: null, Catalog: { IsBoost: false } c } } && t.Posts.Contains(c.Post) && t.At - c.At < SameEventWithin &&
             drafts.All(d => d == draft || d.Tracker?.Post != c.Post));
+
+        // The event named after the row's post. One that was measured first has its name from that and is known by its rows.
+        StoredReset? Named(Draft draft) => known.GetValueOrDefault(draft.OwnId) ?? (draft.IsBoost ? null : known.Values
+            .Where(s => s.Id.StartsWith(ResetSightings.Prefix, StringComparison.Ordinal) && !s.Memo.IsBoost && (s.Memo.Tracker?.Post == draft.Primary || s.Memo.Catalog?.Post == draft.Primary))
+            .OrderByDescending(s => Newest(s.Memo)).ThenBy(s => s.Id, StringComparer.Ordinal).FirstOrDefault());
 
         // 1. Rows that were seen before, an open plan completed without a new post, and the event named after the row's post.
         foreach (var draft in drafts.OrderBy(d => d.Tracker is null).ThenBy(d => d.Late).ThenBy(d => d.Primary, StringComparer.Ordinal))
@@ -125,12 +131,12 @@ public static class ResetAssembler
                 Continue(completed, SameRow(draft, Free()));
             else if (SameRow(draft, Free()) is { } same && !CompletedElsewhere(same.Memo))
                 Continue(same);
-            else if (known.TryGetValue(draft.OwnId, out var named) && !used.Contains(draft.OwnId) && named.Memo.HasHappened && !(draft.Late && IsAnother(named.Memo)) &&
+            else if (Named(draft) is { } named && !used.Contains(named.Id) && named.Memo.HasHappened && !(draft.Late && IsAnother(named.Memo)) &&
                      !(draft.Tracker is null && drafts.Any(d => d != draft && d.Id is null && IsRowOf(d, named.Memo) && !(draft.Late && IsPromise(d)))) && !CompletedElsewhere(named.Memo))
                 Continue(named);
             else if (Told(draft) is { } told)
                 Take(draft, told, told.Id);
-            else if (draft.Late && (known.ContainsKey(post) || used.Contains(post) || drafts.Count(d => d.Primary == post) > 1))
+            else if (draft.Late && (known.ContainsKey(post) || Named(draft) is not null || used.Contains(post) || drafts.Count(d => d.Primary == post) > 1))
             {
                 var id = new[] { PlanPrefix + post, LatePrefix + post }.FirstOrDefault(i => !used.Contains(i) && stored.All(s => s.Id != i));
                 if (id is not null)
@@ -160,7 +166,7 @@ public static class ResetAssembler
             // The post has a row of its own for its first reset (more than the promise of this one), or that one was seen done so
             // long before that this is the next.
             bool IsAnother(ResetMemo first) => drafts.Any(d => d != draft && d.Primary == post && !d.Late && !d.IsBoost && !IsPromise(d)) ||
-                                               (ProvenDone(first) && draft.LateAt - Newest(first) > SameEventWithin);
+                                               (HasOccurred(first) && draft.LateAt - Newest(first) > SameEventWithin);
 
             // A plan whose confirmation was announced by itself: that event goes on, and step 3 says so on the plan's card.
             bool ToldElsewhere(StoredReset plan) => (SameRow(draft, Free()) ?? Told(draft)) is { IsUpdate: true, Memo: var told } && !told.Posts.Any(plan.Memo.Plan!.Posts.Contains);
@@ -397,7 +403,7 @@ public static class ResetAssembler
 
     private static bool IsPromise(Draft draft) => draft is { Tracker: null, Catalog: { Late: false, Wording: ResetWording.Pending } };
 
-    private static bool IsProof(ResetClaim? claim) => claim?.Wording is ResetWording.Rolling or ResetWording.Mostly or ResetWording.Completed;
+    internal static bool IsProof(ResetClaim? claim) => claim?.Wording is ResetWording.Rolling or ResetWording.Mostly or ResetWording.Completed;
 
     private static bool IsCompletion(Draft draft, ResetClaim? claim) => claim is { Late: true } && claim.Post == draft.Primary && (claim.At - draft.LateAt).Duration() < LateMatch;
 
@@ -431,6 +437,7 @@ public static class ResetAssembler
                 Tracker = tracker,
                 Catalog = catalog,
                 Plan = before?.Plan,
+                Sighting = before?.Sighting,
                 Posts = Union(before?.Posts ?? [], draft.Posts),
                 LinkPost = keepLink ? before!.LinkPost : lead.Post,
                 LinkAccount = keepLink ? before!.LinkAccount : lead.Account,
@@ -462,17 +469,22 @@ public static class ResetAssembler
 
     private static bool MayBeTheSame(ResetMemo other, ResetMemo memo) =>
         Announceable(other) && (other.Tracker is null) != (memo.Tracker is null) && (other.Tracker is null) != (other.Catalog is null) &&
-        SharesKind(other, memo) && (When(other) - When(memo)).Duration() <= DuplicateWithin;
+        SharesKind(other, memo) && Times(other).Any(o => Times(memo).Any(t => (o - t).Duration() <= DuplicateWithin));
 
     /// <summary>Nothing about the row itself keeps it from being announced (<see cref="ResetNotices"/> holds or excludes the others).</summary>
     private static bool Announceable(ResetMemo memo) => (memo.Tracker?.Problem ?? memo.Catalog?.Problem) is null &&
         (memo.Tracker is not null ? memo.Catalog is not { Considered: true }
             : memo.Catalog is { NamesProduct: true, Considered: false, Wording: not (ResetWording.Pending or ResetWording.Withdrawn) } and not { Wording: ResetWording.Unclear, Unreviewed: true });
 
-    private static bool ProvenDone(ResetMemo memo) => memo.Tracker?.Wording is ResetWording.Mostly or ResetWording.Completed || memo.Catalog?.Wording is ResetWording.Mostly or ResetWording.Completed;
+    /// <summary>Said to be done, or measured.</summary>
+    private static bool HasOccurred(ResetMemo memo) => memo.Sighting is not null ||
+        memo.Tracker?.Wording is ResetWording.Mostly or ResetWording.Completed || memo.Catalog?.Wording is ResetWording.Mostly or ResetWording.Completed;
 
     /// <summary>Something says that it is under way or done, not only announced.</summary>
-    private static bool ProvenNow(ResetMemo memo) => AboutNow(memo)?.Wording switch
+    private static bool ProvenNow(ResetMemo memo) => memo.Sighting is not null || AnnouncedAsHappening(memo);
+
+    /// <summary>The same, said by a source of announcements (a measurement does not count).</summary>
+    internal static bool AnnouncedAsHappening(ResetMemo memo) => AboutNow(memo)?.Wording switch
     {
         ResetWording.Rolling or ResetWording.Mostly or ResetWording.Completed => true,
         ResetWording.Pending => false,
@@ -485,11 +497,16 @@ public static class ResetAssembler
         return (x.Reset && y.Reset) || (x.Grant && y.Grant);
     }
 
-    private static DateTimeOffset When(ResetMemo memo) => (memo.Tracker ?? memo.Catalog!).At;
+    /// <summary>When it was announced and, if it was measured, when it happened: a later post about it does not move that.</summary>
+    private static DateTimeOffset[] Times(ResetMemo memo)
+    {
+        var told = (memo.Tracker ?? memo.Catalog!).At;
+        return memo.Sighting is { At: var measured } ? [told < measured ? told : measured, measured] : [told];
+    }
 
-    private static DateTimeOffset Newest(ResetMemo memo) => new[] { memo.Tracker?.At, memo.Catalog?.At, memo.LinkPost.Length > 0 ? XPost.TimeOf(memo.LinkPost) : null }.Max() ?? default;
+    private static DateTimeOffset Newest(ResetMemo memo) => new[] { memo.Tracker?.At, memo.Catalog?.At, memo.Sighting?.At, memo.LinkPost.Length > 0 ? XPost.TimeOf(memo.LinkPost) : null }.Max() ?? default;
 
     /// <summary>Every related post, oldest first; of more than <see cref="ResetMemo.MaxPosts"/> the newest are kept.</summary>
-    private static List<string> Union(IEnumerable<string> a, IEnumerable<string> b) =>
+    internal static List<string> Union(IEnumerable<string> a, IEnumerable<string> b) =>
         a.Concat(b).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).TakeLast(ResetMemo.MaxPosts).ToList();
 }

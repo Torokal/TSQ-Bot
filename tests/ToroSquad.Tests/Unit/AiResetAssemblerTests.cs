@@ -30,10 +30,11 @@ public sealed class AiResetAssemblerTests
         public Dictionary<string, StoredReset> Stored { get; } = [];
         public Dictionary<string, string?> Holds { get; } = [];
 
-        public IReadOnlyList<ResetEvent> Round(double minutes, ResetClaim[] a, ResetClaim[] b, ResetPlan? plan = null)
+        public IReadOnlyList<ResetEvent> Round(double minutes, ResetClaim[] a, ResetClaim[] b, ResetPlan? plan = null, ResetSighting[]? seen = null)
         {
             var now = T.AddMinutes(minutes);
-            var events = ResetAssembler.Assemble(new ResetRound(a, b, plan), Stored.Values.ToList(), now);
+            // Through the step that adds measurements, as the provider does: without any it changes nothing.
+            var events = ResetSightings.Assemble(Codex, new ResetRound(a, b, plan, seen ?? []), Stored.Values.ToList(), now);
             events.Select(e => e.Id).Should().OnlyHaveUniqueItems();
             foreach (var e in events)
             {

@@ -91,7 +91,11 @@ public sealed class LivePoller(
         }
     }
 
-    /// <summary>One round: due providers are asked concurrently, their answers applied in ONE coordinator transaction.</summary>
+    /// <summary>
+    /// One round: due providers are asked concurrently, their answers applied in ONE coordinator transaction. The providers'
+    /// health is stored after that, and only for the status view and the next start: if it cannot be stored, the answers count
+    /// all the same.
+    /// </summary>
     public async Task TickAsync(CancellationToken ct)
     {
         var o = options.Value;
@@ -105,10 +109,20 @@ public sealed class LivePoller(
         {
             if (result.Succeeded)
                 observations.AddRange(result.Observations);
-            await RecordAsync(provider, result, now, ct);
+            Record(provider.Platform, result, now);
         }
 
         await coordinator.ApplyAsync(observations, ct);
+        if (due.Count == 0)
+            return;
+        try
+        {
+            await StoreHealthAsync(due.Select(p => p.Platform).ToList(), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogWarning(ex, "live provider health could not be stored (the round itself was applied); the next round stores it");
+        }
     }
 
     private async Task<LiveProviderResult> PollAsync(ILiveStatusProvider provider, IReadOnlyList<TrackedCreator> creators, CancellationToken ct)
@@ -126,9 +140,8 @@ public sealed class LivePoller(
         }
     }
 
-    private async Task RecordAsync(ILiveStatusProvider provider, LiveProviderResult result, DateTimeOffset attemptAt, CancellationToken ct)
+    private void Record(LivePlatform platform, LiveProviderResult result, DateTimeOffset attemptAt)
     {
-        var platform = provider.Platform;
         var previous = health.Feed(platform);
         var feed = health.Record(platform, result, attemptAt);
         _next[platform] = Next(result, feed.ConsecutiveFailures);
@@ -156,24 +169,33 @@ public sealed class LivePoller(
         {
             logger.LogDebug("live {Platform} provider request failed again: {Outcome}", platform, result.Outcome);
         }
+    }
 
+    private async Task StoreHealthAsync(List<LivePlatform> platforms, CancellationToken ct)
+    {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ToroDbContext>();
         var set = db.Set<LiveProviderStateEntity>();
-        var key = ProviderKey(platform);
-        var row = await set.FirstOrDefaultAsync(s => s.Key == key, ct);
-        if (row is null)
+        var keys = platforms.Select(ProviderKey).ToList();
+        var rows = await set.Where(s => keys.Contains(s.Key)).ToDictionaryAsync(s => s.Key, StringComparer.Ordinal, ct);
+        foreach (var platform in platforms)
         {
-            row = new LiveProviderStateEntity { Key = key };
-            set.Add(row);
+            var key = ProviderKey(platform);
+            if (!rows.TryGetValue(key, out var row))
+            {
+                row = new LiveProviderStateEntity { Key = key };
+                set.Add(row);
+            }
+
+            var feed = health.Feed(platform);
+            row.LastAttemptAt = feed.LastAttemptAt;
+            row.LastSuccessAt = feed.LastSuccessAt;
+            row.LastOutcome = (int)(feed.LastOutcome ?? LiveProviderOutcome.Ok);
+            row.LastDetail = feed.LastDetail is { Length: > 300 } d ? d[..300] : feed.LastDetail;
+            row.LastErrorAt = feed.LastErrorAt;
+            row.ConsecutiveFailures = feed.ConsecutiveFailures;
         }
 
-        row.LastAttemptAt = feed.LastAttemptAt;
-        row.LastSuccessAt = feed.LastSuccessAt;
-        row.LastOutcome = (int)(feed.LastOutcome ?? LiveProviderOutcome.Ok);
-        row.LastDetail = feed.LastDetail is { Length: > 300 } d ? d[..300] : feed.LastDetail;
-        row.LastErrorAt = feed.LastErrorAt;
-        row.ConsecutiveFailures = feed.ConsecutiveFailures;
         await db.SaveChangesAsync(ct);
     }
 

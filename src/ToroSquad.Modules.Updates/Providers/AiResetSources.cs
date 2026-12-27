@@ -5,8 +5,9 @@ using ToroSquad.Modules.Updates.Domain.Resets;
 namespace ToroSquad.Modules.Updates.Providers;
 
 /// <summary>
-/// The two independent compilers of reset announcements and the only three addresses that are ever requested. Links inside
-/// their answers are references: they are checked and rewritten, never followed.
+/// The two independent compilers of reset announcements, the independent monitor that measures the resets of one product, and
+/// the only four addresses that are ever requested. Links inside their answers are references: they are checked and
+/// rewritten, never followed.
 /// </summary>
 public static class AiResetSources
 {
@@ -15,9 +16,15 @@ public static class AiResetSources
 
     public const string CatalogName = "claude-resets.com";
 
+    /// <summary>Measures on accounts of its own when the limits of Codex are renewed. Its data may be shown with a link to it.</summary>
+    public const string MonitorName = "codex-reset.com";
+
+    public const string MonitorHome = "https://" + MonitorName + "/";
+
     public static readonly Uri TrackerResets = new("https://" + TrackerName + "/api/v1/resets.json");
     public static readonly Uri TrackerStatus = new("https://" + TrackerName + "/api/v1/status.json");
     public static readonly Uri CatalogResets = new("https://" + CatalogName + "/api/resets");
+    public static readonly Uri MonitorTimeline = new("https://" + MonitorName + "/api/timeline?group=reset");
 }
 
 /// <summary>The first source's event list. <see cref="CheckedAt"/> is its own last sync: an answer can be old although it was just sent.</summary>
@@ -33,6 +40,9 @@ public sealed record AiResetCatalogBranch(IReadOnlyList<CatalogRow> Rows, int Un
 /// <param name="Provisional">Rows the source itself marks as not settled: left out until it settles them.</param>
 public sealed record AiResetCatalogAnswer(IReadOnlyDictionary<string, AiResetCatalogBranch> Products, IReadOnlySet<string> Provisional);
 
+/// <summary>The third source's list. <see cref="UpdatedAt"/> is when it last refreshed it (about every minute).</summary>
+public sealed record AiResetMonitorAnswer(DateTimeOffset? UpdatedAt, IReadOnlyList<MonitorRow> Rows, int Unreadable);
+
 /// <summary>A document read, or why it is not what the source documents.</summary>
 public sealed record AiResetParse<T>(T? Value, UpdateFetchOutcome Outcome, string? Problem)
     where T : class
@@ -43,7 +53,7 @@ public sealed record AiResetParse<T>(T? Value, UpdateFetchOutcome Outcome, strin
 }
 
 /// <summary>
-/// Reads the three documents into plain rows: strict about the document (it must be the documented shape), forgiving about a
+/// Reads the four documents into plain rows: strict about the document (it must be the documented shape), forgiving about a
 /// single row (an unreadable one is counted and the rest is used). Bounded in depth, rows and field length. Nothing is
 /// decided here.
 /// </summary>
@@ -90,7 +100,7 @@ public static class AiResetParser
             ? list.EnumerateArray().Take(ResetRows.MaxPostsPerRow).Where(p => p.ValueKind == JsonValueKind.Object).Select(p => Text(p, "url")).OfType<string>().ToList()
             : [];
         return new ProductRow(product, new TrackerRow(Text(row, "type"), Text(row, "source"), posts, Text(row, "completedAt"), Text(row, "scope"),
-            row.TryGetProperty("bankedGrant", out var grant) && grant.ValueKind == JsonValueKind.True, Text(row, "precision")));
+            True(row, "bankedGrant"), Text(row, "precision")));
     }
 
     public static AiResetParse<AiResetStatusAnswer> Status(ReadOnlyMemory<byte> body) => Read(body, root =>
@@ -143,6 +153,29 @@ public static class AiResetParser
             Texts(meta, "provisionalEventIds", MaxRows).Concat(Texts(meta, "provisionalPolicyIds", MaxRows)).ToHashSet(StringComparer.Ordinal)));
     });
 
+    public static AiResetParse<AiResetMonitorAnswer> Monitor(ReadOnlyMemory<byte> body) => Read(body, root =>
+    {
+        if (!Is(root, "events", JsonValueKind.Array, out var events) || events.GetArrayLength() > MaxRows)
+            return AiResetParse<AiResetMonitorAnswer>.Fail(UpdateFetchOutcome.UnexpectedSchema, "no event list");
+        var rows = new List<MonitorRow>();
+        var unreadable = 0;
+        foreach (var row in events.EnumerateArray())
+        {
+            if (Row(row, MonitorRowOf) is { } read)
+                rows.Add(read);
+            else
+                unreadable++;
+        }
+
+        return AiResetParse<AiResetMonitorAnswer>.Ok(new AiResetMonitorAnswer(Time(root, "updated_at"), rows, unreadable));
+    });
+
+    private static MonitorRow? MonitorRowOf(JsonElement row) =>
+        row.ValueKind == JsonValueKind.Object && NullOrText(row, "url") && NullOrText(row, "observed_at") && NullOrText(row, "scope")
+            ? new MonitorRow(Text(row, "type"), Text(row, "group"), Text(row, "url"), Text(row, "announcement_state"), Text(row, "observation_result"), Text(row, "observed_at"), Text(row, "scope"),
+                True(row, "confirmed"), True(row, "preview"), True(row, "banked_grant"))
+            : null;
+
     private static CatalogRow? CatalogRowOf(JsonElement row) =>
         row.ValueKind == JsonValueKind.Object && NullOrText(row, "resetType") && NullOrText(row, "usableUntil") && NullOrArray(row, "bankedDeadlines") && NullOrArray(row, "conditions")
             ? new CatalogRow(Text(row, "id"), Text(row, "date"), Text(row, "kind"), Text(row, "resetType"), Text(row, "note"), Text(row, "url"), Text(row, "verification"),
@@ -191,6 +224,8 @@ public static class AiResetParser
     }
 
     private static bool Is(JsonElement element, string name, JsonValueKind kind, out JsonElement value) => element.TryGetProperty(name, out value) && value.ValueKind == kind;
+
+    private static bool True(JsonElement element, string name) => element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
 
     private static bool NullOrText(JsonElement element, string name) => !element.TryGetProperty(name, out var value) || value.ValueKind is JsonValueKind.Null or JsonValueKind.String;
 

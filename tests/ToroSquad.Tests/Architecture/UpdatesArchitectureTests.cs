@@ -162,7 +162,7 @@ public sealed partial class UpdatesArchitectureTests
             if (relative != feedAddresses)
                 code.Should().NotContain("allpatchnotes.com", relative);
             if (relative != resetAddresses)
-                code.Should().NotContain("reset-tracker.com", relative).And.NotContain("claude-resets.com", relative);
+                code.Should().NotContain("reset-tracker.com", relative).And.NotContain("claude-resets.com", relative).And.NotContain("codex-reset.com", relative);
             // Links to posts are written in one place, and nothing in that place (or the whole domain) can make a request.
             if (relative != postLinks)
                 code.Should().NotContain("x.com/", relative).And.NotContain("twitter.com", relative);
@@ -193,10 +193,13 @@ public sealed partial class UpdatesArchitectureTests
         feedCode.Should().NotContain("\"description\"", "the feed's description is an AI summary: it is not read");
         feedCode.Should().Contain("DtdProcessing = DtdProcessing.Prohibit").And.Contain("XmlResolver = null");
 
-        // The reset compilers: exactly three fixed addresses, and no address is ever built from an answer.
+        // The reset compilers and the monitor: exactly four fixed addresses, and no address is ever built from an answer.
         var resetCode = File.ReadAllText(Path.Combine(Root(), resetAddresses));
         Regex.Matches(resetCode, @"new\([^)]*https://[^)]*\)").Select(m => m.Value).Should().Equal(
-            "new(\"https://\" + TrackerName + \"/api/v1/resets.json\")", "new(\"https://\" + TrackerName + \"/api/v1/status.json\")", "new(\"https://\" + CatalogName + \"/api/resets\")");
+            "new(\"https://\" + TrackerName + \"/api/v1/resets.json\")", "new(\"https://\" + TrackerName + \"/api/v1/status.json\")", "new(\"https://\" + CatalogName + \"/api/resets\")",
+            "new(\"https://\" + MonitorName + \"/api/timeline?group=reset\")");
+        resetCode.Should().Contain("public const string MonitorName = \"codex-reset.com\";").And.Contain("public const string MonitorHome = \"https://\" + MonitorName + \"/\";");
+        Regex.Matches(resetCode, "https://").Should().HaveCount(5, "the four addresses that are requested and the one page that is linked");
         resetCode.Should().Contain("public const string TrackerName = \"reset-tracker.com\";").And.Contain("public const string CatalogName = \"claude-resets.com\";");
         var resetProvider = File.ReadAllText(Path.Combine(Root(), "Providers", "AiResetUpdateProvider.cs"));
         resetProvider.Should().NotContain("new Uri(").And.NotContain("https://");
@@ -211,7 +214,7 @@ public sealed partial class UpdatesArchitectureTests
             code.Should().NotContain("api.steampowered.com", name);
             code.Should().NotContain("allpatchnotes.com", name);
             if (!name.EndsWith("ToroHost.cs", StringComparison.Ordinal)) // the /bot about attribution link
-                code.Should().NotContain("forums.blizzard.com", name).And.NotContain("reset-tracker.com", name).And.NotContain("claude-resets.com", name);
+                code.Should().NotContain("forums.blizzard.com", name).And.NotContain("reset-tracker.com", name).And.NotContain("claude-resets.com", name).And.NotContain("codex-reset.com", name);
         }
     }
 
@@ -324,7 +327,7 @@ public sealed partial class UpdatesArchitectureTests
         catalog.Get("tr", "updates.card.footer", "Steam").Should().Be("Kaynak: Steam");
         catalog.Get("tr", "updates.card.read_blizzard").Should().Be("Blizzard Forumunda Güncelleme Notlarını Gör");
         catalog.Get("tr", "updates.card.more", 12).Should().Be("… ve 12 değişiklik daha");
-        foreach (var key in new[] { "about.attr.steam", "about.attr.steam_terms", "about.attr.blizzard_forum", "about.attr.blizzard_forum_terms", "about.attr.claude_resets", "about.attr.reset_tracker", "about.attr.reset_tracker_terms" })
+        foreach (var key in new[] { "about.attr.steam", "about.attr.steam_terms", "about.attr.blizzard_forum", "about.attr.blizzard_forum_terms", "about.attr.claude_resets", "about.attr.codex_reset", "about.attr.reset_tracker", "about.attr.reset_tracker_terms" })
             tr.Should().ContainKey(key);
     }
 

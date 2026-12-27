@@ -155,6 +155,12 @@ public sealed record UpdateNotice([property: JsonPropertyName("o")] IReadOnlyLis
     /// </summary>
     [JsonPropertyName("e")] public DateTimeOffset? EvidenceAt { get; init; }
 
+    /// <summary>
+    /// A reset that was measured at this time by a third party on accounts of its own, while no announcement says that it
+    /// happened. The card says exactly that; it is gone once an announcement does.
+    /// </summary>
+    [JsonPropertyName("m")] public DateTimeOffset? MeasuredAt { get; init; }
+
     /// <summary>What the source needs to recognize the same event again. Opaque to the module, never shown.</summary>
     [JsonIgnore] public string? Memo { get; init; }
 
@@ -167,7 +173,8 @@ public sealed record UpdateNotice([property: JsonPropertyName("o")] IReadOnlyLis
     /// <summary>Everything a card shows of this notice: two notices with the same fingerprint render the same card.</summary>
     [JsonIgnore]
     public string Fingerprint => string.Join('\u001D', ((int)State).ToString(CultureInfo.InvariantCulture), WeeklyUnchanged ? "w" : "", string.Join(',', Via),
-        string.Join('\u001C', Offers.Select(o => o.Fingerprint)));
+        string.Join('\u001C', Offers.Select(o => o.Fingerprint))) +
+        (MeasuredAt is { } measured ? "\u001Dm" + measured.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture) : "");
 }
 
 /// <summary>How a game's notices read: which words its card uses. Presence of one makes a game's posts notices.</summary>

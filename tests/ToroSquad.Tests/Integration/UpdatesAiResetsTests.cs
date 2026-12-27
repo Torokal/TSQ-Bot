@@ -619,17 +619,18 @@ public sealed class UpdatesAiResetsTests
     }
 
     [Fact]
-    public async Task When_neither_source_answers_the_round_failed_and_nothing_is_concluded_from_it()
+    public async Task When_no_source_answers_the_round_failed_and_nothing_is_concluded_from_it()
     {
         await using var rig = await AiResetRig.CreateAsync();
         rig.Server.TrackerAnswer = Failing("500");
         rig.Server.CatalogAnswer = Failing("timeout");
+        rig.Server.MonitorAnswer = Failing("500");
         await rig.NextAsync();
         var state = (await rig.Updates.StateAsync(Codex))!;
         state.ConsecutiveFailures.Should().Be(1);
         state.LastOutcome.Should().NotBe((int)UpdateFetchOutcome.Ok).And.NotBe((int)UpdateFetchOutcome.Empty);
         var post = Publish(rig);
-        rig.Server.TrackerAnswer = rig.Server.CatalogAnswer = null;
+        rig.Server.TrackerAnswer = rig.Server.CatalogAnswer = rig.Server.MonitorAnswer = null;
         await rig.NextAsync(TimeSpan.FromMinutes(65));
         rig.Cards.Should().ContainSingle().Which.Embed.Url.Should().EndWith(post);
     }
@@ -718,8 +719,8 @@ public sealed class UpdatesAiResetsTests
     // ---- 12. request cost ------------------------------------------------------------------------------------------------------------
 
     [Theory]
-    [InlineData(false, 2)]
-    [InlineData(true, 3)]
+    [InlineData(false, 3)]
+    [InlineData(true, 4)]
     public async Task Three_products_in_three_guilds_cost_one_request_per_address_and_round(bool plans, int perRound)
     {
         await using var rig = await AiResetRig.CreateAsync(plans: plans, baseline: false);
@@ -738,7 +739,7 @@ public sealed class UpdatesAiResetsTests
             rig.Server.Requests.Should().HaveCount(perRound * round, "round {0}", round);
         }
 
-        rig.Server.Requests.Should().OnlyContain(r => !r.HasCredentials && r.UserAgent.Length > 0);
+        rig.Server.Requests.Should().OnlyContain(r => !r.HasCredentials && r.UserAgent.StartsWith("TSQBot/", StringComparison.Ordinal), "every source is told who asks, and nothing else");
         rig.Server.Requests.Select(r => r.Address).Distinct().Should().HaveCount(perRound);
         rig.Server.Requests.Where(r => r.Address == AiResetSources.TrackerResets).Skip(1).Should().OnlyContain(r => r.IfNoneMatch != null, "an unchanged answer is confirmed, not sent again");
     }
@@ -751,7 +752,7 @@ public sealed class UpdatesAiResetsTests
         var games = rig.Updates.Host.Services.GetServices<GameUpdateDefinition>().Where(g => g.Provider == AiResetUpdateProvider.ProviderId).ToList();
         games.Should().HaveCount(3);
         await Task.WhenAll(games.Concat(games).Select(g => provider.FetchAsync(g, Ct)));
-        rig.Server.Requests.Should().HaveCount(2);
+        rig.Server.Requests.Should().HaveCount(3);
 
         foreach (var product in new[] { Codex, Claude, Antigravity })
             (await rig.Updates.ConfigAsync(c => c.SetGameEnabledAsync(TestHost.Admin(Guild), product, false, Ct))).Succeeded.Should().BeTrue();
@@ -981,7 +982,7 @@ public sealed class UpdatesAiResetsTests
         await rig.NextAsync();
         rig.Cards.Should().BeEmpty();
         (await rig.Updates.ItemsAsync()).Should().NotContain(i => i.Url.Contains("evil", StringComparison.Ordinal));
-        rig.Server.Requests.Select(r => r.Address.Host).Distinct().Should().BeEquivalentTo("reset-tracker.com", "claude-resets.com");
+        rig.Server.Requests.Select(r => r.Address.Host).Distinct().Should().BeEquivalentTo("reset-tracker.com", "claude-resets.com", "codex-reset.com");
     }
 
     [Fact]
@@ -1710,7 +1711,7 @@ public sealed class UpdatesAiResetsTests
         await rig.NextAsync();
         rig.Cards.Should().ContainSingle().Which.Embed.Url.Should().EndWith(post);
         var reports = Provider(rig).Describe((await rig.Updates.StateAsync(Codex))!.ProviderState);
-        reports.Should().HaveCount(2).And.OnlyContain(r => r.Usable && r.Rows <= AiResetUpdateProvider.RowsPerProduct + AiResetUpdateProvider.SpareRows);
+        reports.Should().HaveCount(3).And.OnlyContain(r => r.Usable && r.Rows <= AiResetUpdateProvider.RowsPerProduct + AiResetUpdateProvider.SpareRows);
     }
 
     private static AiResetUpdateProvider Provider(AiResetRig rig) => rig.Updates.Host.Services.GetServices<IGameUpdateProvider>().OfType<AiResetUpdateProvider>().Single();

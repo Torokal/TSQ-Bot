@@ -48,9 +48,11 @@ public static class InfrastructureServiceCollectionExtensions
         var databasePath = botOptions.DatabasePath(contentRoot);
         Directory.CreateDirectory(Path.GetDirectoryName(databasePath)!);
         services.AddSingleton(new DatabaseLocation(databasePath));
-        services.AddDbContext<ToroDbContext>(o => o
+        services.AddSingleton<SlowWriteInterceptor>();
+        services.AddDbContext<ToroDbContext>((sp, o) => o
             // One connection per context (options are scoped), owned and disposed by the context; opened one at a time.
             .UseSqlite(DatabaseMaintenance.CreateConnection(databasePath), contextOwnsConnection: true, sqlite => sqlite.MigrationsAssembly("ToroSquad.Bot"))
+            .AddInterceptors(sp.GetRequiredService<SlowWriteInterceptor>())
             .ReplaceService<IModelCacheKeyFactory, ContributorModelCacheKeyFactory>());
         services.AddScoped<IUnitOfWork>(sp => sp.GetRequiredService<ToroDbContext>());
 

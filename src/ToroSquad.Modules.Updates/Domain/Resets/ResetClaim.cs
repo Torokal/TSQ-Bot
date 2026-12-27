@@ -125,6 +125,23 @@ public sealed record ResetPlan
 }
 
 /// <summary>
+/// One reset the third source measured: the limits of accounts it watches itself were renewed at <see cref="At"/>. A
+/// measurement, not an announcement — it proves that the reset reached accounts, not that it reached all of them.
+/// </summary>
+public sealed record ResetSighting
+{
+    [JsonPropertyName("t")] public DateTimeOffset At { get; init; }
+
+    /// <summary>
+    /// The announcement the source files the measurement under; empty when it names none. Not an identity: one post can
+    /// announce several resets, and the source lists each of them under it.
+    /// </summary>
+    [JsonPropertyName("p")] public string Post { get; init; } = "";
+
+    [JsonPropertyName("h")] public string Account { get; init; } = "";
+}
+
+/// <summary>
 /// Everything that identifies one event again: what each source last claimed about it, its plan and every related post. Kept
 /// with the stored post, so identity survives a restart, a source that is down and rows that arrive in another order.
 /// </summary>
@@ -136,6 +153,10 @@ public sealed record ResetMemo
     [JsonPropertyName("a")] public ResetClaim? Tracker { get; init; }
     [JsonPropertyName("b")] public ResetClaim? Catalog { get; init; }
     [JsonPropertyName("s")] public ResetPlan? Plan { get; init; }
+
+    /// <summary>The third source measured this reset (<see cref="ResetSightings"/>).</summary>
+    [JsonPropertyName("m")] public ResetSighting? Sighting { get; init; }
+
     [JsonPropertyName("ps")] public IReadOnlyList<string> Posts { get; init; } = [];
 
     /// <summary>The post the card links to; it stays the same once there is a card.</summary>
@@ -146,7 +167,10 @@ public sealed record ResetMemo
     /// <summary>This row turned out to belong to another stored event, which carries on for it.</summary>
     [JsonPropertyName("z")] public bool Merged { get; init; }
 
-    [JsonIgnore] public bool HasHappened => Tracker is not null || Catalog is not null;
+    /// <summary>At least one of the two sources of announcements has a row for it.</summary>
+    [JsonIgnore] public bool HasRows => Tracker is not null || Catalog is not null;
+
+    [JsonIgnore] public bool HasHappened => HasRows || Sighting is not null;
 
     [JsonIgnore] public bool IsBoost => Catalog is { IsBoost: true };
 

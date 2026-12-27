@@ -180,6 +180,7 @@ public static class ToroHost
                 new Attribution("Steam Web API", "https://partner.steamgames.com/doc/webapi/ISteamNews", "about.attr.steam_terms", "about.attr.steam"),
                 new Attribution("Blizzard Forums (World of Warcraft)", "https://us.forums.blizzard.com/en/wow/", "about.attr.blizzard_forum_terms", "about.attr.blizzard_forum"),
                 new Attribution("Claude Resets", "https://claude-resets.com/", "CC BY 4.0", "about.attr.claude_resets"),
+                new Attribution("Codex Reset", "https://codex-reset.com/", "CC BY 4.0", "about.attr.codex_reset"),
                 new Attribution("Reset Tracker", "https://reset-tracker.com/about/", "about.attr.reset_tracker_terms", "about.attr.reset_tracker"),
             ]);
     }

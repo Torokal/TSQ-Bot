@@ -131,5 +131,5 @@ public static partial class Cli
             o.Kind.ToString(), o.Stage.ToString(), o.Factor is null ? null : (o.FactorUpTo ? "up to " : "") + o.Factor, o.Audience.Count > 0 ? "for " + string.Join("+", o.Audience) : null,
             o.Models.Count > 0 || o.OtherModels ? "models " + string.Join("+", o.OtherModels ? o.Models.Append("others") : o.Models) : null, o.At is null ? null : "at " + Utc(o.At),
             o.Until is null ? null : (o.UntilDay ? "until the end of the day, " : "until ") + Utc(o.Until), o.Conditions.Count == 0 ? null : "if " + string.Join("+", o.Conditions.Select(c => c.Term)),
-        }.Where(p => p is not null)))) + (notice.Via.Count > 0 ? " · via " + string.Join(" + ", notice.Via) : "");
+        }.Where(p => p is not null)))) + (notice.MeasuredAt is { } measured ? " · measured " + Utc(measured) : "") + (notice.Via.Count > 0 ? " · via " + string.Join(" + ", notice.Via) : "");
 }
