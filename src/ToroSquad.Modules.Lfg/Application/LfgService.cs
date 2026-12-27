@@ -654,15 +654,18 @@ public sealed class LfgService(
 
     /// <summary>
     /// Worker pass: every active listing whose expiry has passed (including all that expired while the bot was down)
-    /// becomes Expired and is queued for a card edit. Returns the expired ids.
+    /// becomes Expired and is queued for a card edit. Returns the expired ids. A pass with nothing to expire (nearly every
+    /// one) only reads: it does not take the database's one write lock.
     /// </summary>
     public async Task<IReadOnlyList<long>> ExpireDueAsync(CancellationToken ct)
     {
         var now = clock.GetUtcNow();
+        var ended = Listings.Where(x => (x.Status == LfgStatus.Open || x.Status == LfgStatus.Full) && x.ExpiresAt <= now);
+        if (!await ended.AnyAsync(ct))
+            return [];
         var expired = await WriteAsync(async () =>
         {
-            var due = await Listings
-                .Where(x => (x.Status == LfgStatus.Open || x.Status == LfgStatus.Full) && x.ExpiresAt <= now)
+            var due = await ended
                 .OrderBy(x => x.ExpiresAt)
                 .Take(ExpiryBatch)
                 .ToListAsync(ct);
